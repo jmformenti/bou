@@ -43,9 +43,14 @@ Keep it up to date with cron:
 39 * * * * $HOME/.local/bin/bou sync >> $HOME/bou/sync.log 2>&1
 ```
 
-If an agent deletes old conversations, make it keep them for longer, in case `bou` does not
-run for a while. Claude Code removes them after 30 days unless you set, for example,
-`"cleanupPeriodDays": 365` in `~/.claude/settings.json`.
+`bou` can only copy what is still there, so check how long each agent keeps its conversations
+(as of December 2026):
+
+| Agent | Keeps them | What to do |
+|---|---|---|
+| Claude Code | 30 days by default | set, for example, `"cleanupPeriodDays": 365` in `~/.claude/settings.json` |
+| Codex | until you delete them | nothing |
+| Antigravity | no documented limit | nothing known; run `bou sync` often, just in case |
 
 ## Usage
 
