@@ -189,6 +189,18 @@ def test_search(cfg):
         index.show(cfg, "../../etc/passwd")
 
 
+def test_project_aliases(cfg):
+    for ref, path, title in (("aaaa1111", "/p/old-name", "One"), ("bbbb2222", "/p/api/web", "Two"), ("cccc3333", "/p/infra", "Errors in API"),
+                             ("dddd4444", "/p/x", "Rapid fixes"), ("eeee5555", "/p/old-name-2", "Five")):
+        (cfg.text / f"{ref}.md").write_text(f'---\ntitle: "{title}"\nsession_id: "{ref}"\nproject: "{path}"\n---\n\nhello\n')
+    index.update(cfg)
+    ids = lambda p: sorted(h.id for h in index.search(cfg, "hello", project=p))
+    assert ids("web") == ["bbbb2222"] and ids("old") == ["aaaa1111", "eeee5555"]
+    cfg.projects = {"api": ["old-name"]}
+    assert ids("API") == ["aaaa1111", "bbbb2222", "cccc3333"]
+    assert ids("old") == ["aaaa1111", "eeee5555"]  # not listed: any part of the path, as always
+
+
 def test_list_without_query(cfg):
     for ref, first, last in (("aaaa1111", "01-01", "03-05"), ("bbbb2222", "02-01", "02-01")):
         (cfg.text / f"{ref}.md").write_text(

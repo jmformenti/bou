@@ -86,7 +86,15 @@ home = "~/bou"
 
 [folders]   # optional: replaces an agent's default folders
 claude-code = ["~/.claude", "~/.claude-work"]
+
+[projects]  # optional: projects whose folder has, or had, another name
+my-app = ["old-name", "prototype"]
 ```
+
+`bou` only knows the folder where each session was opened, and `-p` matches any part of it.
+For the projects listed in `[projects]`, `-p my-app` and `bou wiki` match whole names instead:
+a folder called `my-app`, `old-name` or `prototype`, or the word `my-app` in the title. It
+applies when searching, so you can change it at any time without rebuilding anything.
 
 ## Wiki
 

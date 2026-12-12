@@ -166,10 +166,27 @@ def parse_query(query: str) -> tuple[list[str], list[str]]:
     return [f'"{p}"' for p in phrases], terms
 
 
+def in_project(cfg: Config, project: str, path: str, title: str, file: str) -> bool:
+    """Any part of the path or file name or, if the project is in [projects], whole names only:
+    a folder called like the project or one of its aliases, or the project's name as a word in the title."""
+    project = project.lower()
+    if project not in cfg.projects:
+        return project in f"{path} {file}".lower()
+    folders = path.lower().split("/")
+    return (project in folders or any(a in folders for a in cfg.projects[project])
+            or mentions(project, f"{title} {file.split('/')[-1]}"))
+
+
+def mentions(name: str, text: str) -> bool:
+    return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I) is not None
+
+
 def _open(cfg: Config) -> sqlite3.Connection:
     if not cfg.db.exists():
         raise BouError("There is no index yet. Run: bou build")
-    return _connect(cfg.db)
+    db = _connect(cfg.db)
+    db.create_function("in_project", 4, lambda *a: in_project(cfg, *a), deterministic=True)
+    return db
 
 
 def _hit(r: sqlite3.Row, line: int, snippet: str) -> Hit:
@@ -187,7 +204,7 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
     if listing:
         where, args = ["1"] if agent else ["d.agent != 'wiki'"], []
     if project:
-        where.append("instr(lower(d.project || ' ' || d.file), lower(?)) > 0")
+        where.append("in_project(?, d.project, d.title, d.file)")
         args.append(project)
     if agent:
         where.append("instr(d.agent, lower(?)) > 0")

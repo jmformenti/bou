@@ -40,7 +40,7 @@ def search(query: str = "", project: str = "", agent: str = "", since: str = "",
     """Search the user's past conversations, notes and wiki.
 
     query: keywords; "in quotes" for an exact phrase. Empty: list every conversation that passes the filters, latest first.
-    project: text the project path must contain (e.g. "my-app"). Empty: all.
+    project: text the project path must contain (e.g. "my-app"), or the name of a project. Empty: all.
     agent: claude-code, codex, antigravity, notes or wiki. Empty: all.
     since: only conversations active on or after this day, YYYY-MM-DD.
     limit: 30 at most; 200 when listing.

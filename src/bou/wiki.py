@@ -132,7 +132,7 @@ def pending(cfg: Config, project: str) -> list[Source]:
     for f in cfg.notes.rglob("*.md"):
         text = f.read_text(encoding="utf-8")
         ref, mark = str(f.relative_to(cfg.home).with_suffix("")), {"sha": sha256(text.encode()).hexdigest()[:16]}
-        if project.lower() in text.lower() and seen.get(ref) != mark:
+        if index.mentions(project, text) and seen.get(ref) != mark:
             found.append((datetime.fromtimestamp(f.stat().st_mtime).isoformat(), Source(ref, f, mark, text)))
     return [s for _, s in sorted(found, key=lambda x: (x[0], x[1].ref))]
 

@@ -191,7 +191,7 @@ def parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_backup)
     p = sub.add_parser("search", help="search conversations, notes and wiki")
     p.add_argument("query", nargs="*", help="words; none: list the conversations that pass the filters, latest first")
-    p.add_argument("-p", "--project", default="", help="text contained in the project path")
+    p.add_argument("-p", "--project", default="", help="text contained in the project path, or a name from [projects]")
     p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, notes or wiki")
     p.add_argument("--since", default="", help="active on or after YYYY-MM-DD")
     p.add_argument("-n", "--limit", type=int, default=10)
@@ -209,7 +209,7 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("wiki", help="update or tidy the wiki pages, with a headless Claude Code (uses your plan)")
     p.add_argument("action", choices=("update", "tidy"),
                    help="update: take in new conversations; tidy: split, merge and trim the pages, adding nothing")
-    p.add_argument("project", nargs="?", default="", help="text contained in the project path (default: every project in wiki/)")
+    p.add_argument("project", nargs="?", default="", help="text contained in the project path, or a name from [projects] (default: every project in wiki/)")
     p.set_defaults(fn=cmd_wiki)
     sub.add_parser("status", help="memory status").set_defaults(fn=cmd_status)
     sub.add_parser("mcp", help="MCP server over stdio").set_defaults(fn=cmd_mcp)
