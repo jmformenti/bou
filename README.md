@@ -50,7 +50,8 @@ Keep it up to date with cron:
 |---|---|---|
 | Claude Code | 30 days by default | set, for example, `"cleanupPeriodDays": 365` in `~/.claude/settings.json` |
 | Codex | until you delete them | nothing |
-| Antigravity | no documented limit | nothing known; run `bou sync` often, just in case |
+| Antigravity CLI | all of them since 1.5.15; before, the 500 most recent | update it |
+| Antigravity app | no documented limit | nothing |
 
 ## Usage
 
