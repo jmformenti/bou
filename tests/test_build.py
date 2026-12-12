@@ -262,3 +262,11 @@ def test_mcp_stdio(cfg):
     names, found = asyncio.run(go())
     assert names == {"search", "show", "remember"} and "[deadbeef]" in found
     assert index.search(cfg, "prefereixo")
+
+
+def test_unreadable_conversations(cfg):
+    ag, cx = cfg.raw / "antigravity/other/conversations", cfg.raw / "codex/other/sessions/2026"
+    ag.mkdir(parents=True), cx.mkdir(parents=True)
+    for f in (ag / "a.pb", ag / "b.db", ag / "b.db-wal", cx / "rollout-1.jsonl", cx / "rollout-1.jsonl.zst", cx / "rollout-2.jsonl.zst"):
+        f.touch()
+    assert build.unreadable(cfg.raw) == {"antigravity": 1, "codex": 1}

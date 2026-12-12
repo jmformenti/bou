@@ -44,6 +44,17 @@ def sources(raw: Path) -> Iterator[Source]:
             yield f"{antigravity.AGENT}/{f.name.split('.')[0]}", f, _sig(f, *antigravity.documents(f)), lambda f=f: antigravity.parse(f)
 
 
+def unreadable(raw: Path) -> Counter:
+    """Conversations copied to raw/ in a format we cannot convert, by agent: they cannot be searched."""
+    found = {
+        antigravity.AGENT: {f for f in (raw / antigravity.AGENT).glob("*/conversations/*")
+                            if f.suffix not in (".pb", ".db-wal", ".db-shm")},
+        codex.AGENT: {f for f in (raw / codex.AGENT).glob("*/*sessions/**/rollout-*.jsonl.zst")
+                      if not f.with_suffix("").exists()},
+    }
+    return Counter({agent: len(files) for agent, files in found.items() if files})
+
+
 def _write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(".bou-tmp")

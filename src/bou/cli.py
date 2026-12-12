@@ -158,6 +158,8 @@ def cmd_status(args) -> int:
         print(f"  wiki/{name}: {done}, {len(wiki.pending(cfg, name))} sources pending")
     if w := index.stale_warning(cfg):
         print(w)
+    for agent, n in build.unreadable(cfg.raw).items():
+        print(f"  WARNING: {agent}: {n} conversations copied but not searchable: unknown format")
     for w in state.get("warnings", []):
         print(f"  WARNING: {w}")
     for part in ("import", "build"):

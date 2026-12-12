@@ -54,7 +54,7 @@ Keep it up to date with cron:
 
 **Antigravity limitation:** only `.pb` conversations are converted to text (tested with the app
 1.23). The CLI, and probably newer versions of the app, save them as SQLite (`.db`): `bou` copies
-those files to `raw/` but cannot search them yet.
+those files to `raw/` but cannot search them yet. `bou status` tells you if there are any.
 
 ## Usage
 
