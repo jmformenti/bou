@@ -2,20 +2,21 @@
 
 Permanent, local, plain-text memory of your conversations with coding agents.
 
-Agents forget, and some delete their own history: Claude Code removes transcripts
-after 30 days by default. `bou` copies the originals, converts them to Markdown and
+Agents forget, and some delete their own history after a few weeks. `bou` copies the originals, converts them to Markdown and
 makes them searchable, from the terminal and from the agents themselves over MCP.
 
 - **Sources:** Claude Code, Codex and Antigravity, on the host and inside Docker
   containers (even stopped ones).
 - **Nothing leaves your machine:** no server, no embeddings, no external service.
+- **Any agent can use it:** through a standard MCP server or the command line.
 - **Plain files:** Markdown you can open with any editor. The index is disposable.
 
 ## Requirements
 
 - Linux, Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 - Docker, only to import from containers.
-- [restic](https://restic.net) 0.14+, only for the encrypted backup.
+- [restic](https://restic.net) 0.14+, only for the optional encrypted backup.
+- Claude Code, only for the optional wiki: `bou wiki` uses it to write the pages.
 - `bwrap` (bubblewrap) and the Antigravity app, only to convert its conversations.
 
 ## Install
@@ -25,10 +26,16 @@ git clone https://github.com/jmformenti/bou && cd bou
 uv tool install --editable .
 mkdir ~/bou && bou init ~/bou                               # where the data will live
 bou sync                                                    # first copy
-claude mcp add --scope user bou -- ~/.local/bin/bou mcp     # register it in Claude Code
 ```
 
-For other agents, add a stdio MCP server with command `~/.local/bin/bou` and argument `mcp`.
+Then register `bou` in each agent that should search the memory, as a stdio MCP server with
+command `~/.local/bin/bou` and argument `mcp`. For example:
+
+| Agent | How |
+|---|---|
+| Claude Code | `claude mcp add --scope user bou -- ~/.local/bin/bou mcp` |
+| Codex | `codex mcp add bou -- ~/.local/bin/bou mcp` |
+| Others | in their MCP settings: `{"mcpServers": {"bou": {"command": "/home/you/.local/bin/bou", "args": ["mcp"]}}}` |
 
 Keep it up to date with cron:
 
@@ -36,8 +43,9 @@ Keep it up to date with cron:
 39 * * * * $HOME/.local/bin/bou sync >> $HOME/bou/sync.log 2>&1
 ```
 
-Set `"cleanupPeriodDays": 365` in `~/.claude/settings.json` so that Claude Code keeps
-its transcripts for longer.
+If an agent deletes old conversations, make it keep them for longer, in case `bou` does not
+run for a while. Claude Code removes them after 30 days unless you set, for example,
+`"cleanupPeriodDays": 365` in `~/.claude/settings.json`.
 
 ## Usage
 
@@ -76,8 +84,9 @@ Over MCP, agents get `search`, `show` and `remember` (save a note).
 What gets into `text/`: your messages, the agent's replies, one line per tool call and
 the output of failed calls (up to 1,500 characters). Reasoning, other tool output, system
 notices and subagent transcripts stay in `raw/` only. Antigravity's browser recordings and
-screenshots are not copied at all. When Claude Code has already deleted
-a transcript, the prompts left in its `history.jsonl` are kept and marked `partial: true`.
+screenshots are not copied at all. When a transcript was deleted before `bou` could copy it
+but its prompts remain (in Claude Code's `history.jsonl`), they are kept and marked
+`partial: true`.
 
 Settings live in `~/.config/bou/config.toml`:
 
@@ -85,7 +94,7 @@ Settings live in `~/.config/bou/config.toml`:
 home = "~/bou"
 
 [folders]   # optional: replaces an agent's default folders
-claude-code = ["~/.claude", "~/.claude-work"]
+codex = ["~/.codex", "~/.codex-work"]   # also: claude-code, antigravity
 
 [projects]  # optional: projects whose folder has, or had, another name
 my-app = ["old-name", "prototype"]
@@ -102,13 +111,17 @@ applies when searching, so you can change it at any time without rebuilding anyt
 the conversation behind each statement. `bou wiki update my-app` starts or updates the pages of
 one project; without a name, it updates every project that already has pages.
 
-It runs Claude Code without a screen, **which uses your plan or API credit**. Nothing runs if
-nothing is new. Each run takes up to 250 KB of sources, oldest first, and skips conversations
-active in the last 24 hours. The agent works on a copy, with no terminal, network or MCP, and
-the result is one commit that you can review with `git show` or undo with `git revert`.
-Updates tend to add more than they remove, so run `bou wiki tidy`
-from time to time: a separate run that splits, merges and trims pages, and adds nothing. It
-does nothing if no page has changed since the last one.
+**This is the one part that depends on Claude Code:** `bou` runs it without a screen to write the
+pages, which uses your plan or API credit. The pages are plain Markdown, and every agent can
+search and read them. Everything else in `bou` works without it.
+
+Nothing runs if nothing is new. Each run takes up to 250 KB of sources, oldest first, and skips
+conversations active in the last 24 hours. The agent works on a copy, with no terminal, network
+or MCP, and the result is one commit that you can review with `git show` or undo with `git
+revert`. Updates tend to add more than they remove, so run `bou wiki tidy` from time to time: a
+separate run that splits, merges and trims pages, and adds nothing. It does nothing if no page
+has changed since the last one.
+
 **Do review it:** it can take a proposal for a decision. The rules it follows are in
 `wiki/AGENTS.md`, and you can edit them.
 
@@ -138,7 +151,7 @@ my-app = "~/projects/my-app" # lets it check statements against the main branch
 
 ## Backup
 
-`raw/`, `notes/` and `wiki/` can be saved, encrypted with restic, to a private git repository.
+Optional, and off until you configure it. `raw/`, `notes/` and `wiki/` can be saved, encrypted with restic, to a private git repository.
 Add this to `config.toml`:
 
 ```toml
@@ -160,6 +173,9 @@ Cron needs to be able to push without asking, e.g. with a deploy key for that re
 Searches warn you if there has been no backup for three days. Old snapshots are never
 removed, so the repository only grows.
 
+To turn it off, remove the `[backup]` section: `bou sync` stops taking snapshots and searches
+stop warning about them. What was already saved stays where it is.
+
 To restore on a new machine:
 
 ```bash
@@ -173,8 +189,9 @@ bou init ~/bou && bou build
 There is no command for this, on purpose. By hand, with the session id that
 `bou show <id>` prints:
 
-1. Delete the original (e.g. `~/.claude/projects/*/<id>.jsonl` and the `<id>/` folder);
-   otherwise the next import brings it back.
+1. Delete the original from the agent's own folder (e.g. `~/.codex/sessions/**/*<id>.jsonl`, or
+   `~/.claude/projects/*/<id>.jsonl` and the `<id>/` folder); otherwise the next import brings
+   it back.
 2. Delete it from `raw/`, including `raw/.versions/`: `find ~/bou/raw -path '*<id>*'`.
    For Antigravity, that covers the export and the `brain/` folder too.
 3. For Claude Code, also remove its lines from both `history.jsonl` files (the original
