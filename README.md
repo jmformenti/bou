@@ -49,7 +49,8 @@ its transcripts for longer.
 | `bou add "text" -t "title"` | save a note to `notes/inbox/` |
 | `bou status` | counts, last import and errors |
 | `bou sync` | `import` + `build` + commit the notes and the wiki |
-| `bou wiki my-app` | update the wiki pages of a project (see below) |
+| `bou wiki update my-app` | update the wiki pages of a project (see below) |
+| `bou wiki tidy my-app` | split, merge and trim its pages, without adding anything |
 | `bou backup` | encrypted snapshot, pushed to git (`sync` does it once a day) |
 | `bou build --all` | rebuild all of `text/` from `raw/` |
 
@@ -90,15 +91,25 @@ claude-code = ["~/.claude", "~/.claude-work"]
 ## Wiki
 
 `wiki/` is an optional layer on top of the conversations: short pages per topic, with the date and
-the conversation behind each statement. `bou wiki my-app` starts or updates the pages of one
-project; `bou wiki` updates every project that already has pages.
+the conversation behind each statement. `bou wiki update my-app` starts or updates the pages of
+one project; without a name, it updates every project that already has pages.
 
 It runs Claude Code without a screen, **which uses your plan or API credit**. Nothing runs if
 nothing is new. Each run takes up to 250 KB of sources, oldest first, and skips conversations
 active in the last 24 hours. The agent works on a copy, with no terminal, network or MCP, and
 the result is one commit that you can review with `git show` or undo with `git revert`.
+Updates tend to add more than they remove, so run `bou wiki tidy`
+from time to time: a separate run that splits, merges and trims pages, and adds nothing. It
+does nothing if no page has changed since the last one.
 **Do review it:** it can take a proposal for a decision. The rules it follows are in
 `wiki/AGENTS.md`, and you can edit them.
+
+With cron, for example, update every Monday and tidy up every month:
+
+```
+15 7 * * 1 $HOME/.local/bin/bou wiki update >> $HOME/bou/wiki.log 2>&1
+45 7 1 * * $HOME/.local/bin/bou wiki tidy >> $HOME/bou/wiki.log 2>&1
+```
 
 ```toml
 [wiki]                       # optional

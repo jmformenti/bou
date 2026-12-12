@@ -71,6 +71,29 @@ def test_update_and_resume(cfg, tmp_path):
     assert "turn1" not in page and all(f"turn{n}" in page for n in (2, 3, 4))
 
 
+def test_tidy(cfg, tmp_path):
+    for name, text in {"shop/old.md": "# Old\n(2026-01-01, aaaa1111)\n", "shop/new.md": "# New\n", "index.md": "[a](shop/new.md)\n",
+                       "other/x.md": "# X\n"}.items():
+        (cfg.wiki / name).parent.mkdir(parents=True, exist_ok=True)
+        (cfg.wiki / name).write_text(text)
+    conversation(cfg, "aaaa1111", 2)
+    conversation(cfg, "bbbb2222", 2)
+    fake(tmp_path, """pathlib.Path("wiki/shop/old.md").write_text("")
+pathlib.Path("wiki/shop/new.md").write_text("# New\\n[gone](old.md)\\n")
+pathlib.Path("wiki/other/x.md").write_text("")""")
+    out = wiki.update(cfg, "shop", lambda _: nullcontext(), tidy=True)
+    assert not (cfg.wiki / "shop/old.md").exists() and (cfg.wiki / "other/x.md").read_text() == "# X\n"
+    assert "broken links: shop/new.md → old.md" in out
+    # removing a citation must not bring the conversation back, and what was waiting still waits
+    assert [s.ref for s in wiki.pending(cfg, "shop")] == ["bbbb2222"]
+
+    again = lambda: wiki.update(cfg, "shop", lambda _: nullcontext(), tidy=True)
+    assert "no changes since" in again()
+    (cfg.wiki / "shop/new.md").write_text("# New\nedited\n")
+    fake(tmp_path, "")
+    assert "nothing to tidy" in again() and "no changes since" in again()
+
+
 def test_failure_changes_nothing(cfg, tmp_path):
     fake(tmp_path, subtype="error_max_budget_usd")
     conversation(cfg, "aaaa1111", 2)

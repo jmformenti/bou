@@ -3,8 +3,10 @@ import argparse
 import fcntl
 import subprocess
 import sys
+import time
 from contextlib import contextmanager
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from . import backup, build, config, importer, index, notes, wiki
@@ -14,13 +16,18 @@ GITIGNORE = "/*\n!/.gitignore\n!/notes/\n!/wiki/\n"
 
 
 @contextmanager
-def lock(cfg):
+def lock(cfg, wait: float = 0):
     """Keep cron and manual runs from overlapping."""
+    until = time.monotonic() + wait
     with open(cfg.home / ".lock", "w") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise BouError("Another bou is already running. Try again in a moment.") from None
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise BouError("Another bou is already running. Try again in a moment.") from None
+                time.sleep(1)
         yield
 
 
@@ -123,11 +130,12 @@ def cmd_wiki(args) -> int:
     cfg = config.load()
     names = [args.project] if args.project else wiki.projects(cfg)
     if not names:
-        raise BouError("The wiki has no projects yet. Start one with: bou wiki <project>")
+        raise BouError("The wiki has no projects yet. Start one with: bou wiki update <project>")
     failed = 0
+    print(f"--- {datetime.now():%Y-%m-%d %H:%M:%S} wiki {args.action}", flush=True)
     for name in names:
         try:
-            print(wiki.update(cfg, name, lock))
+            print(wiki.update(cfg, name, partial(lock, wait=1800), args.action == "tidy"))
         except BouError as e:  # one project must not stop the rest
             print(f"ERROR: {name}: {e}", file=sys.stderr)
             failed = 1
@@ -198,7 +206,9 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("text", nargs="+")
     p.add_argument("-t", "--title", default="")
     p.set_defaults(fn=cmd_add)
-    p = sub.add_parser("wiki", help="update wiki pages from what is new, with a headless Claude Code (uses your plan)")
+    p = sub.add_parser("wiki", help="update or tidy the wiki pages, with a headless Claude Code (uses your plan)")
+    p.add_argument("action", choices=("update", "tidy"),
+                   help="update: take in new conversations; tidy: split, merge and trim the pages, adding nothing")
     p.add_argument("project", nargs="?", default="", help="text contained in the project path (default: every project in wiki/)")
     p.set_defaults(fn=cmd_wiki)
     sub.add_parser("status", help="memory status").set_defaults(fn=cmd_status)

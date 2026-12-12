@@ -63,6 +63,31 @@ say who claimed it or leave it out.
 Your final answer becomes the commit message. In the language of the wiki and at most 15 lines of plain text: what \
 changed in each page and why, what you removed, which earlier statements you corrected, and what you could not confirm.
 """
+TIDY = """\
+Tidy up the wiki pages of the project "{project}". There is nothing new to add: the only goal is that they are easier \
+to use. Today is {today}.
+
+- wiki/AGENTS.md: the rules. Read them first and follow them. Do not change that file.
+- wiki/index.md, wiki/log.md and wiki/{project}/: read every page completely before changing anything.
+{code}
+Pages grow with every update, and the agents that update them add much more than they remove. Your job is the opposite:
+- For each statement, ask: would knowing this change a decision or save debugging time in the future? If not, remove it. \
+Typical leftovers: solved problems that cannot come back, the day by day of an investigation, cosmetic details, \
+proposals nobody accepted, what the code shows at a glance, problems of other tools.
+- For each page, ask what somebody would be looking for when opening it. If there are two different answers, split it; \
+if two pages answer the same, merge them.
+- Say each thing once, where it would be looked for first, and link to it from the other pages.
+- Put first in each page what matters most: decisions in force and traps that are still there.
+- Never lose the date, the conversation id or the code mark of what you keep, nor turn a guess into a fact. \
+Do not add statements.
+- Open problems and warnings that are still true always stay. If in doubt, keep it.
+- To delete a page, leave its file with no content. Links between pages must still work.
+- Only create or edit .md files in wiki/{project}/, plus wiki/index.md and wiki/log.md. Write in the language of the wiki.
+- Add a line to wiki/log.md saying that it was a tidy-up. If nothing needs tidying, change nothing at all.
+
+Your final answer becomes the commit message. In the language of the wiki and at most 20 lines of plain text: what \
+you split, merged or moved, and everything you removed, with the reason.
+"""
 
 
 @dataclass
@@ -167,6 +192,11 @@ def _pages(root: Path) -> dict[str, str]:
             for f in sorted(root.rglob("*.md")) if f.is_file() and not f.is_symlink()}
 
 
+def _broken_links(pages: dict[str, str]) -> list[str]:
+    return sorted({f"{name} → {link}" for name, text in pages.items() for link in re.findall(r"\]\(([^)#:\s]+\.md)", text)
+                   if os.path.normpath(os.path.join(os.path.dirname(name), link)) not in pages})
+
+
 def _check(cfg: Config, project: str, before: dict[str, str], after: dict[str, str]) -> tuple[dict[str, str], list[str]]:
     """Pages to write, without secrets, and warnings for the person."""
     changed, warnings = {}, []
@@ -186,25 +216,47 @@ def _check(cfg: Config, project: str, before: dict[str, str], after: dict[str, s
         warnings.append(f"kept pages that the agent deleted: {', '.join(missing)}")
     if "log.md" not in changed:
         warnings.append("log.md was not updated")
+    if broken := _broken_links({n: t for n, t in {**before, **changed}.items() if t.strip()}):
+        warnings.append(f"broken links: {', '.join(broken)}")
     return changed, warnings
 
 
-def update(cfg: Config, project: str, lock) -> str:
-    """Process one batch of what is new. `lock` is only held while touching the data, not while the agent works."""
+def _digest(pages: dict[str, str], project: str) -> str:
+    text = "".join(f"{n}\0{t}\0" for n, t in sorted(pages.items()) if n.startswith(f"{project}/"))
+    return sha256(text.encode()).hexdigest()[:16]
+
+
+def _processed(cfg: Config, project: str, left: set[str]) -> dict[str, dict]:
+    """First run: everything that is not waiting counts as processed."""
+    limit = (datetime.now() - QUIET).isoformat()
+    return {h.id: {"updated": h.updated, "turns": len(TURN.findall((cfg.home / h.file).read_text(encoding="utf-8")))}
+            for h in index.search(cfg, "", project=project, limit=100_000)
+            if h.agent != "notes" and h.id not in left and h.updated <= limit}
+
+
+def update(cfg: Config, project: str, lock, tidy: bool = False) -> str:
+    """Process one batch of what is new or, with `tidy`, only reorganize the pages.
+
+    `lock` is only held while touching the data, not while the agent works.
+    """
     if not re.fullmatch(r"[\w.-]+", project) or project.startswith("."):
         raise BouError(f"wiki: {project!r} is not a valid project name")
     with lock(cfg):
         index.update(cfg)
         todo = pending(cfg, project)
-        if not todo:
+        if tidy and project not in projects(cfg):
+            raise BouError(f"wiki: {project} has no pages to tidy")
+        if tidy and cfg.load_state().get("wiki", {}).get(project, {}).get("tidy") == _digest(_pages(cfg.wiki), project):
+            return f"{project}: no changes since the last tidy-up"
+        if not todo and not tidy:
             return f"{project}: nothing new"
         cfg.wiki.mkdir(exist_ok=True)
         if not (cfg.wiki / "AGENTS.md").exists():
             (cfg.wiki / "AGENTS.md").write_text(RULES, encoding="utf-8")
         notes.commit(cfg)  # edits made by hand stay out of the commit of this run
         before = _pages(cfg.wiki)
-    batch = _batch(todo)
-    print(f"{project}: {len(todo)} new; processing {len(batch)} ({sum(len(s.text) for s in batch) // 1000} KB)…", flush=True)
+    batch = [] if tidy else _batch(todo)
+    print(f"{project}: tidying up…" if tidy else f"{project}: {len(todo)} new; processing {len(batch)} ({sum(len(s.text) for s in batch) // 1000} KB)…", flush=True)
 
     with tempfile.TemporaryDirectory(prefix="bou-wiki-") as tmp:
         folder = Path(tmp)
@@ -218,30 +270,40 @@ def update(cfg: Config, project: str, lock) -> str:
         code = ""
         if repo := cfg.wiki_code.get(project):
             commit = _export_code(repo, folder / "code")
-            code = f"- code/: the project's current code, at commit {commit}. Use it to check what the sources say.\n"
-        answer, cost = _ask(cfg, folder, PROMPT.format(
+            code = f"- code/: the project's current code, at commit {commit}. Use it to check what the {'pages' if tidy else 'sources'} say.\n"
+        answer, cost = _ask(cfg, folder, (TIDY if tidy else PROMPT).format(
             project=project, today=f"{datetime.now():%Y-%m-%d}", count=len(batch), code=code))
         changed, warnings = _check(cfg, project, before, _pages(folder / "wiki"))
 
     with lock(cfg):
+        if tidy and not changed:
+            state = cfg.load_state()
+            state.setdefault("wiki", {}).setdefault(project, {})["tidy"] = _digest(before, project)
+            cfg.save_state(state)
+            return f"{project}: nothing to tidy (cost equivalent ${cost:.2f})\n{answer}"
         if _pages(cfg.wiki) != before:
             raise BouError("wiki: the pages were edited in the meantime; nothing was changed. Run it again.")
         for name, text in changed.items():
+            if not text.strip():  # an emptied page is a deleted page; git keeps it
+                (cfg.wiki / name).unlink(missing_ok=True)
+                continue
             (cfg.wiki / name).parent.mkdir(parents=True, exist_ok=True)
             (cfg.wiki / name).write_text(text, encoding="utf-8")
         body = redact(answer) + "".join(f"\n\nWARNING: {w}" for w in warnings)
-        body += "\n\nSources: " + ", ".join(s.ref for s in batch)
-        commit = notes.commit(cfg, f"Wiki: {project} ({len(batch)} sources)\n\n{body}")
+        if batch:
+            body += "\n\nSources: " + ", ".join(s.ref for s in batch)
+        commit = notes.commit(cfg, f"Wiki: {project} ({'tidy' if tidy else f'{len(batch)} sources'})\n\n{body}")
         state = cfg.load_state()
         entry = state.setdefault("wiki", {}).setdefault(project, {})
-        if "seen" not in entry:  # first run: what was cited stays processed
-            left = {s.ref for s in todo}
-            entry["seen"] = {h.id: {"updated": h.updated, "turns": len(TURN.findall((cfg.home / h.file).read_text(encoding="utf-8")))}
-                             for h in index.search(cfg, "", project=project, limit=100_000)
-                             if h.agent != "notes" and h.id not in left and h.updated <= (datetime.now() - QUIET).isoformat()}
+        if "seen" not in entry:
+            entry["seen"] = _processed(cfg, project, {s.ref for s in todo})
         entry["seen"].update({s.ref: s.mark for s in batch})
         entry.update(at=datetime.now().isoformat(timespec="seconds"), commit=commit, cost=round(cost, 2))
+        after = _pages(cfg.wiki)
+        if tidy:
+            entry["tidy"] = _digest(after, project)
         cfg.save_state(state)
         index.update(cfg)
-    return (f"{body}\n\n{project}: {len(changed)} files changed, {len(todo) - len(batch)} sources left, "
+    words = lambda pages: sum(len(t.split()) for n, t in pages.items() if n.startswith(f"{project}/"))
+    return (f"{body}\n\n{project}: {len(changed)} files changed, {words(before)} → {words(after)} words, {len(todo) - len(batch)} sources left, "
             f"cost equivalent ${cost:.2f}\nReview: git -C {cfg.home} show {commit}\nUndo:   git -C {cfg.home} revert {commit}")
