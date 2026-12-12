@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from . import build, config, importer, index, notes
+from . import backup, build, config, importer, index, notes
 from .config import BouError
 
 GITIGNORE = "/*\n!/.gitignore\n!/notes/\n"
@@ -81,7 +81,20 @@ def cmd_sync(args) -> int:
         print(f"--- {datetime.now():%Y-%m-%d %H:%M:%S}", flush=True)
         failed = do_import(cfg) | do_build(cfg)
         notes.commit(cfg)
+        if backup.due(cfg):
+            try:
+                print(f"backup: {backup.run(cfg)}")
+            except BouError as e:  # retried on the next sync
+                print(f"ERROR: {e}", file=sys.stderr)
+                failed = 1
         return failed
+
+
+def cmd_backup(args) -> int:
+    cfg = config.load()
+    with lock(cfg):
+        print(f"backup: {backup.run(cfg)}")
+    return 0
 
 
 def cmd_search(args) -> int:
@@ -110,6 +123,8 @@ def cmd_status(args) -> int:
     state = cfg.load_state()
     print(f"Data: {cfg.home}")
     print(f"Last successful import: {state.get('import_ok_at', 'never')}")
+    if cfg.backup:
+        print(f"Last successful backup: {state.get('backup_ok_at', 'never')}")
     for d in sorted(p for p in cfg.text.iterdir() if p.is_dir()):
         print(f"  {d.name}: {sum(1 for _ in d.glob('*.md'))} conversations")
     print(f"  notes: {sum(1 for _ in cfg.notes.rglob('*.md'))}")
@@ -144,6 +159,8 @@ def parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_build)
     p = sub.add_parser("sync", help="import + build + commit notes to git (for cron)")
     p.set_defaults(fn=cmd_sync)
+    p = sub.add_parser("backup", help="encrypted snapshot of raw/ and notes/, pushed to git (sync does it daily)")
+    p.set_defaults(fn=cmd_backup)
     p = sub.add_parser("search", help="search conversations and notes")
     p.add_argument("query", nargs="+")
     p.add_argument("-p", "--project", default="", help="text contained in the project path")

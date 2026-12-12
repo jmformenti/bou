@@ -232,6 +232,9 @@ def stale_warning(cfg: Config) -> str:
         return f"⚠ The last sync failed ({len(errors)} errors; see: bou status). Last successful import: {ok or 'never'}."
     if not ok or datetime.now() - datetime.fromisoformat(ok) > timedelta(hours=24):
         return f"⚠ The memory has not been updated since {ok or 'never'}. Run: bou sync"
+    saved = state.get("backup_ok_at")
+    if cfg.backup and (not saved or datetime.now() - datetime.fromisoformat(saved) > timedelta(hours=72)):
+        return f"⚠ No backup since {saved or 'ever'}. Run: bou backup"
     return ""
 
 

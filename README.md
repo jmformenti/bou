@@ -15,6 +15,7 @@ makes them searchable, from the terminal and from the agents themselves over MCP
 
 - Linux, Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 - Docker, only to import from containers.
+- [restic](https://restic.net) 0.14+, only for the encrypted backup.
 - `bwrap` (bubblewrap) and the Antigravity app, only to convert its conversations.
 
 ## Install
@@ -47,6 +48,7 @@ its transcripts for longer.
 | `bou add "text" -t "title"` | save a note to `notes/inbox/` |
 | `bou status` | counts, last import and errors |
 | `bou sync` | `import` + `build` + commit the notes |
+| `bou backup` | encrypted snapshot, pushed to git (`sync` does it once a day) |
 | `bou build --all` | rebuild all of `text/` from `raw/` |
 
 The id is the last 8 characters of the agent's session id. `-p` matches any part of the
@@ -88,7 +90,39 @@ claude-code = ["~/.claude", "~/.claude-work"]
 - In `text/`, credentials are replaced with `[SECRET:type]`. The filter knows common token
   formats and assignments (`password=…`); it cannot spot a password written without context.
 - Every agent that has the MCP server can search all projects.
-- `bou` is not a backup: it keeps a single copy on your disk.
+- Without the backup below, there is a single copy of everything on your disk.
+
+## Backup
+
+`raw/` and `notes/` can be saved, encrypted with restic, to a private git repository.
+Add this to `config.toml`:
+
+```toml
+[backup]
+repo = "~/.local/share/bou/backup"              # ideally on another disk
+password_file = "~/.config/bou/backup-password"  # this is the default
+exclude = ["raw/**/browser_recordings"]         # optional, restic patterns
+```
+
+```bash
+(umask 077; openssl rand -hex 24 > ~/.config/bou/backup-password)
+bou backup
+git -C ~/.local/share/bou/backup remote add origin git@github.com:you/private-repo.git
+bou backup
+```
+
+**Keep a copy of the password somewhere else:** without it the backup cannot be read.
+Cron needs to be able to push without asking, e.g. with a deploy key for that repository.
+Searches warn you if there has been no backup for three days. Old snapshots are never
+removed, so the repository only grows.
+
+To restore on a new machine:
+
+```bash
+git clone git@github.com:you/private-repo.git backup
+mkdir ~/bou && restic -r backup restore latest --target ~/bou    # asks for the password
+bou init ~/bou && bou build
+```
 
 ## Forgetting a conversation
 
@@ -102,6 +136,9 @@ There is no command for this, on purpose. By hand, with the session id that
 3. For Claude Code, also remove its lines from both `history.jsonl` files (the original
    and the one in `raw/`); otherwise the prompts remain.
 4. Run `bou build`.
+
+Backup snapshots still contain it: to remove it from there too, start a new backup
+repository and delete the old one.
 
 ## Development
 

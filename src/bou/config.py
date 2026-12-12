@@ -38,11 +38,19 @@ def config_file() -> Path:
     return Path(base) / "bou" / "config.toml"
 
 
+@dataclass(frozen=True)
+class Backup:
+    repo: Path
+    password_file: Path
+    exclude: tuple[str, ...] = ()  # restic patterns
+
+
 @dataclass
 class Config:
     home: Path
     folders: dict[str, list[Path]] = field(default_factory=dict)  # overrides of the default folders
     machine: str = field(default_factory=socket.gethostname)
+    backup: Backup | None = None
 
     raw = property(lambda s: s.home / "raw")
     text = property(lambda s: s.home / "text")
@@ -78,4 +86,11 @@ def load() -> Config:
     folders = {a: [Path(p).expanduser() for p in ps] for a, ps in data.get("folders", {}).items()}
     if unknown := set(folders) - set(AGENTS):
         raise BouError(f"Unknown agents in {config_file()}: {', '.join(sorted(unknown))}")
-    return Config(home, folders)
+    backup = None
+    # BOU_HOME points to some other data: never mix it into the configured backup
+    if (b := data.get("backup")) and "BOU_HOME" not in os.environ:
+        if "repo" not in b:
+            raise BouError(f"[backup] needs repo in {config_file()}")
+        password = Path(b.get("password_file") or config_file().with_name("backup-password")).expanduser()
+        backup = Backup(Path(b["repo"]).expanduser(), password, tuple(b.get("exclude", ())))
+    return Config(home, folders, backup=backup)

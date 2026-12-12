@@ -30,6 +30,8 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
   `numTotalSteps` (`startIndex` is silently ignored).
 - **Containers**: `docker diff` and the mounts tell where to look; `docker cp` reads the
   files without starting the container.
+- **Backup** (`backup.py`): restic repository committed to git as plain files. Never run
+  `prune`: rewriting packs would make the git history grow for nothing.
 - **File names** come from the session's *first* title, so they survive title changes.
 - **Ranking**: best chunk per conversation, scaled by how many query words it has. Words of
   8+ letters lose the last 3, to match across languages. Adding up several chunks was
