@@ -1,0 +1,179 @@
+"""The `bou` command."""
+import argparse
+import fcntl
+import subprocess
+import sys
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+from . import build, config, importer, index, notes
+from .config import BouError
+
+GITIGNORE = "/*\n!/.gitignore\n!/notes/\n"
+
+
+@contextmanager
+def lock(cfg):
+    """Keep cron and manual runs from overlapping."""
+    with open(cfg.home / ".lock", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise BouError("Another bou is already running. Try again in a moment.") from None
+        yield
+
+
+def cmd_init(args) -> int:
+    home = Path(args.home).expanduser().resolve()
+    if not home.is_dir():
+        raise BouError(f"{home} does not exist. Create it first.")
+    for d in ("raw", "text", "notes/inbox"):
+        (home / d).mkdir(parents=True, exist_ok=True)
+    home.chmod(0o700)
+    if not (home / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(home)], check=True)
+    if not (home / ".gitignore").exists():
+        (home / ".gitignore").write_text(GITIGNORE)
+    cfg = config.config_file()
+    if cfg.exists():
+        print(f"{cfg} already exists; left untouched.")
+    else:
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(f'home = "{home}"\n')
+    print(f"Memory at {home}")
+    return 0
+
+
+def do_import(cfg, containers=True) -> int:
+    results, errors = importer.run(cfg, containers)
+    for name, c in sorted(results.items()):
+        print(f"{name}: " + ", ".join(f"{n} {k}" for k, n in sorted(c.items())))
+    for e in errors:
+        print(f"ERROR: {e}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+def cmd_import(args) -> int:
+    cfg = config.load()
+    with lock(cfg):
+        return do_import(cfg, not args.no_containers)
+
+
+def do_build(cfg, rebuild=False) -> int:
+    count, errors = build.run(cfg, rebuild)
+    print("text: " + ", ".join(f"{n} {k}" for k, n in sorted(count.items())))
+    print(f"index: {index.update(cfg)} documents updated")
+    for e in errors:
+        print(f"ERROR: {e}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+def cmd_build(args) -> int:
+    cfg = config.load()
+    with lock(cfg):
+        return do_build(cfg, args.all)
+
+
+def cmd_sync(args) -> int:
+    cfg = config.load()
+    with lock(cfg):
+        print(f"--- {datetime.now():%Y-%m-%d %H:%M:%S}", flush=True)
+        failed = do_import(cfg) | do_build(cfg)
+        notes.commit(cfg)
+        return failed
+
+
+def cmd_search(args) -> int:
+    cfg = config.load()
+    hits = index.search(cfg, " ".join(args.query), args.project, args.agent, args.since, args.limit)
+    print((index.as_json if args.json else index.format_hits)(cfg, hits))
+    return 0 if hits else 1
+
+
+def cmd_show(args) -> int:
+    print(index.show(config.load(), args.id, args.start, args.lines))
+    return 0
+
+
+def cmd_add(args) -> int:
+    cfg = config.load()
+    text = sys.stdin.read() if args.text == ["-"] else " ".join(args.text)
+    if not text.strip():
+        raise BouError("The note is empty.")
+    print(notes.add(cfg, text, args.title))
+    return 0
+
+
+def cmd_status(args) -> int:
+    cfg = config.load()
+    state = cfg.load_state()
+    print(f"Data: {cfg.home}")
+    print(f"Last successful import: {state.get('import_ok_at', 'never')}")
+    for d in sorted(p for p in cfg.text.iterdir() if p.is_dir()):
+        print(f"  {d.name}: {sum(1 for _ in d.glob('*.md'))} conversations")
+    print(f"  notes: {sum(1 for _ in cfg.notes.rglob('*.md'))}")
+    if w := index.stale_warning(cfg):
+        print(w)
+    for w in state.get("warnings", []):
+        print(f"  WARNING: {w}")
+    for part in ("import", "build"):
+        for e in state.get(part, {}).get("errors", []):
+            print(f"  ERROR ({part}): {e}")
+    return 0
+
+
+def cmd_mcp(args) -> int:
+    from . import mcp_server  # the SDK is slow to load
+
+    mcp_server.main()
+    return 0
+
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="bou", description="Memory of conversations with coding agents")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
+    p = sub.add_parser("init", help="prepare the data folder")
+    p.add_argument("home")
+    p.set_defaults(fn=cmd_init)
+    p = sub.add_parser("import", help="copy the originals to raw/")
+    p.add_argument("--no-containers", action="store_true", help="do not look inside containers")
+    p.set_defaults(fn=cmd_import)
+    p = sub.add_parser("build", help="convert raw/ to Markdown")
+    p.add_argument("--all", action="store_true", help="rebuild everything from scratch")
+    p.set_defaults(fn=cmd_build)
+    p = sub.add_parser("sync", help="import + build + commit notes to git (for cron)")
+    p.set_defaults(fn=cmd_sync)
+    p = sub.add_parser("search", help="search conversations and notes")
+    p.add_argument("query", nargs="+")
+    p.add_argument("-p", "--project", default="", help="text contained in the project path")
+    p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity or notes")
+    p.add_argument("--since", default="", help="YYYY-MM-DD")
+    p.add_argument("-n", "--limit", type=int, default=10)
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_search)
+    p = sub.add_parser("show", help="show a conversation or note")
+    p.add_argument("id")
+    p.add_argument("--start", type=int, default=1, help="first line")
+    p.add_argument("--lines", type=int, default=0, help="how many lines (0: all)")
+    p.set_defaults(fn=cmd_show)
+    p = sub.add_parser("add", help="save a note to notes/inbox/ (- reads stdin)")
+    p.add_argument("text", nargs="+")
+    p.add_argument("-t", "--title", default="")
+    p.set_defaults(fn=cmd_add)
+    sub.add_parser("status", help="memory status").set_defaults(fn=cmd_status)
+    sub.add_parser("mcp", help="MCP server over stdio").set_defaults(fn=cmd_mcp)
+    return ap
+
+
+def main(argv=None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        return args.fn(args)
+    except BouError as e:
+        print(f"bou: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

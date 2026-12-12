@@ -1,0 +1,218 @@
+"""Converters, secret filter, search and MCP, with synthetic data (in several languages on purpose)."""
+import asyncio
+import gzip
+import json
+import os
+import sys
+from datetime import datetime, timedelta
+
+import pytest
+
+from bou import build, index, notes
+from bou.agents import antigravity, claude
+from bou.config import BouError, Config
+from bou.conversation import render, tool_error
+from bou.secrets import redact
+
+SID = "11111111-2222-3333-4444-5555aaaabbbb"
+T = "2026-03-01T10:00:00.000Z"
+JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijk"
+
+
+def jl(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows) + '{"tallat')
+
+
+def user(text, **k):
+    return {"type": "user", "timestamp": T, "cwd": "/p/my-app", "message": {"content": text}, **k}
+
+
+def bot(*blocks):
+    return {"type": "assistant", "timestamp": T, "message": {"model": "claude-x", "content": list(blocks)}}
+
+
+def text(t):
+    return {"type": "text", "text": t}
+
+
+def claude_rows():
+    return [
+        user("<local-command-caveat>soroll</local-command-caveat>"),
+        user("meta", isMeta=True),
+        user("Com detectem l'autenticació?<system-reminder>ocult</system-reminder>"),
+        {"type": "ai-title", "aiTitle": "Primer títol"},
+        bot({"type": "thinking", "thinking": "pensament"}, text("Ho miro.")),
+        bot({"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": f"curl -H 'Authorization: Bearer {JWT}'"}}),
+        user([{"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "Target page closed"}]),
+        bot({"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": "/x"}}),
+        user([{"type": "tool_result", "tool_use_id": "t2", "content": "sortida llarga"}]),
+        {"type": "ai-title", "aiTitle": "Segon títol"},
+    ]
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    for d in ("raw", "text", "notes/inbox"):
+        (tmp_path / d).mkdir(parents=True)
+    c = Config(tmp_path)
+    c.save_state({"import_ok_at": datetime.now().isoformat()})
+    jl(c.raw / f"claude-code/pc/projects/p/{SID}.jsonl", claude_rows())
+    jl(c.raw / "claude-code/pc/history.jsonl", [
+        {"sessionId": SID, "display": "ja hi és", "timestamp": 1772000000000},
+        {"sessionId": "perduda-99999999", "display": "què és release-bot?", "timestamp": 1772000000000, "project": "/p/bot"},
+    ])
+    cid = "019cc194-0000-0000-0000-0000deadbeef"
+    item = lambda **p: {"type": "response_item", "timestamp": T, "payload": p}
+    jl(c.raw / f"codex/pc/sessions/2026/03/01/rollout-2026-03-01T10-00-00-{cid}.jsonl", [
+        {"type": "session_meta", "timestamp": T, "payload": {"id": cid, "cwd": "/p/codex/my-app"}},
+        {"type": "event_msg", "timestamp": T, "payload": {"type": "user_message", "message": "# Context IDE\n## My request for Codex:\nbusca duplicats"}},
+        item(type="function_call", name="exec_command", arguments='{"cmd": "rg dup"}'),
+        item(type="function_call_output", output="Process exited with code 2\nOutput:\nfitxer no trobat"),
+        item(type="function_call_output", output="Process exited with code 0\nOutput:\ntot bé"),
+        item(type="message", role="assistant", content=[{"type": "output_text", "text": "Fet."}]),
+    ])
+    jl(c.raw / "codex/pc/session_index.jsonl", [{"id": cid, "thread_name": "Duplicats"}])
+    return c
+
+
+def one(cfg, pattern):
+    (f,) = cfg.text.glob(pattern)
+    return f, f.read_text()
+
+
+def test_claude(cfg):
+    assert build.run(cfg)[1] == []
+    f, md = one(cfg, "claude-code/*aaaabbbb.md")
+    assert f.name == "2026-03-01-primer-títol-aaaabbbb.md"
+    assert "# Segon títol" in md and "Com detectem l'autenticació?" in md
+    assert "Target page closed" in md and "🔧 Read: /x" in md
+    for hidden in ("soroll", "meta\n", "ocult", "pensament", "sortida llarga", JWT, "ja hi és"):
+        assert hidden not in md
+
+
+def test_history_is_partial(cfg):
+    build.run(cfg)
+    _, md = one(cfg, "claude-code/*99999999.md")
+    assert "partial: true" in md and "release-bot" in md
+
+
+def test_codex(cfg):
+    build.run(cfg)
+    _, md = one(cfg, "codex/*.md")
+    assert "busca duplicats" in md and "Context IDE" not in md
+    assert "fitxer no trobat" in md and "tot bé" not in md and "Fet." in md
+
+
+def test_antigravity(tmp_path):
+    step = lambda kind, **k: {"type": f"CORTEX_STEP_TYPE_{kind}", "metadata": {"createdAt": T}, **k}
+    f = tmp_path / "export/c-1.json.gz"
+    f.parent.mkdir()
+    plan = tmp_path / "brain/c-1/implementation_plan.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Pla\n```\n# comentari\n```\n")
+    f.write_bytes(gzip.compress(json.dumps({
+        "cascadeId": "c-1", "summary": "Títol", "metadata": {"workspaceUris": ["file:///p/a%20b"]},
+        "steps": [
+            step("USER_INPUT", userInput={"userResponse": "hola"}),
+            step("EPHEMERAL_MESSAGE"),
+            step("PLANNER_RESPONSE", plannerResponse={"thinking": "ocult", "response": "bones"}),
+            step("RUN_COMMAND", runCommand={"commandLine": "make", "exitCode": 2, "combinedOutput": {"full": "ha petat"}}),
+        ]}).encode()))
+    c = antigravity.parse(f)
+    assert (c.path, c.title) == ("/p/a b", "Títol")
+    assert [m.role for m in c.messages] == ["user", "assistant"]
+    name, md = render(c)
+    assert name == "2026-03-01-títol-c-1.md"
+    assert "## 📄 implementation_plan.md\n\n### Pla\n```\n# comentari" in md
+    assert "bones" in c.messages[1].parts and "ha petat" in c.messages[1].parts[-1]
+
+
+def test_duplicate_session_keeps_most_complete(cfg):
+    jl(cfg.raw / f"claude-code/docker-x/projects/p/{SID}.jsonl", claude_rows() + [bot(text("continuació"))])
+    build.run(cfg)
+    assert "continuació" in one(cfg, "claude-code/*aaaabbbb.md")[1]
+
+
+def snapshot(cfg):
+    return {str(f): f.read_text() for f in cfg.text.glob("*/*.md")}
+
+
+def test_incremental_and_rebuild_agree(cfg):
+    build.run(cfg)
+    first = snapshot(cfg)
+    assert "written" not in build.run(cfg)[0]
+    build.run(cfg, rebuild=True)
+    assert snapshot(cfg) == first
+
+
+def test_error_is_cut():
+    assert "500 characters truncated" in tool_error("x" * 2000)
+
+
+# Fake values, split so no scanner mistakes them for real ones
+@pytest.mark.parametrize("secret", [
+    JWT, "ghp_" + "a1B2" * 9, "sk-ant-" + "api03-" + "x9" * 12, "AKIA" + "ABCDEFGH12345678",
+    "postgres://app:" + "s3cretpw@db/x", 'password: "' + 'hunter2222"', "API_KEY=" + "abc123def456",
+])
+def test_secrets(secret):
+    out = redact(f"abans {secret} després")
+    assert "[SECRET:" in out and secret not in out and out.startswith("abans") and out.endswith("després")
+    assert redact(out) == out
+
+
+@pytest.mark.parametrize("code", ["token = request.headers", "password: string", 'password: "<la teva>"', "secret_key=settings.KEY"])
+def test_code_is_not_a_secret(code):
+    assert redact(code) == code
+
+
+def test_search(cfg):
+    build.run(cfg)
+    index.update(cfg)
+    ids = lambda q, **k: [h.id for h in index.search(cfg, q, **k)]
+    assert ids("autenticacio") == ids("AUTENTICACIÓ") == ids("autentic") == ["aaaabbbb"]
+    assert ids("autenticación") == ["aaaabbbb"]  # other languages share the beginning of the word
+    assert ids('"Target page closed"') == ["aaaabbbb"]
+    assert ids("duplicat", project="codex") == ["deadbeef"]
+    assert ids("duplicat", agent="claude") == []
+    assert ids("autenticacio", since="2027-01-01") == []
+    assert ids('què fa? (AND "" * -') is not None  # FTS5 syntax does not leak through
+    assert "fitxer no trobat" in index.show(cfg, "deadbeef")
+    with pytest.raises(BouError):
+        index.show(cfg, "../../etc/passwd")
+
+
+def test_notes_are_searchable(cfg):
+    build.run(cfg)
+    p = notes.add(cfg, "El NAS és a 10.0.0.2", "NAS")
+    assert notes.add(cfg, "una altra", "NAS") != p
+    (hit, *_) = index.search(cfg, "10.0.0.2")
+    assert "10.0.0.2" in index.show(cfg, hit.id)
+
+
+def test_stale_warning(cfg):
+    assert index.stale_warning(cfg) == ""
+    cfg.save_state({"import_ok_at": (datetime.now() - timedelta(hours=25)).isoformat()})
+    assert index.format_hits(cfg, []).startswith("⚠")
+    cfg.save_state({"import_ok_at": datetime.now().isoformat(), "import": {"errors": ["x"]}})
+    assert "failed" in index.stale_warning(cfg)
+
+
+def test_mcp_stdio(cfg):
+    from mcp import Client, StdioServerParameters
+
+    build.run(cfg)
+    index.update(cfg)
+    params = StdioServerParameters(command=sys.executable, args=["-m", "bou.cli", "mcp"],
+                                   env={**os.environ, "BOU_HOME": str(cfg.home)})
+
+    async def go():
+        async with Client(params) as c:
+            names = {t.name for t in (await c.list_tools()).tools}
+            found = await c.call_tool("search", {"query": "duplicats"})
+            await c.call_tool("remember", {"text": "prefereixo uv"})
+            return names, found.content[0].text
+
+    names, found = asyncio.run(go())
+    assert names == {"search", "show", "remember"} and "[deadbeef]" in found
+    assert index.search(cfg, "prefereixo")

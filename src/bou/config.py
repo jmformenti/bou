@@ -1,0 +1,81 @@
+"""Where the data lives and where each agent's conversations come from."""
+import json
+import os
+import socket
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+class BouError(Exception):
+    """Error shown to the user without a traceback."""
+
+
+@dataclass(frozen=True)
+class AgentSpec:
+    name: str
+    dirs: tuple[str, ...]  # relative to the home folder
+    paths: tuple[str, ...]  # what gets copied; everything else (credentials included) is ignored
+
+
+_ANTIGRAVITY = ("conversations", "implicit", "brain", "annotations", "knowledge", "browser_recordings")
+AGENTS = {
+    a.name: a
+    for a in (
+        AgentSpec("claude-code", (".claude",), ("projects", "history.jsonl", "plans", "paste-cache")),
+        AgentSpec("codex", (".codex",), ("sessions", "archived_sessions", "session_index.jsonl")),
+        AgentSpec(
+            "antigravity",
+            (".gemini/antigravity", ".gemini/antigravity-ide", ".gemini/antigravity-cli"),
+            _ANTIGRAVITY,
+        ),
+    )
+}
+
+
+def config_file() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "bou" / "config.toml"
+
+
+@dataclass
+class Config:
+    home: Path
+    folders: dict[str, list[Path]] = field(default_factory=dict)  # overrides of the default folders
+    machine: str = field(default_factory=socket.gethostname)
+
+    raw = property(lambda s: s.home / "raw")
+    text = property(lambda s: s.home / "text")
+    notes = property(lambda s: s.home / "notes")
+    db = property(lambda s: s.home / "index.db")
+    state_file = property(lambda s: s.home / "state.json")
+
+    def agent_dirs(self, agent: str) -> list[Path]:
+        return self.folders.get(agent) or [Path.home() / d for d in AGENTS[agent].dirs]
+
+    def load_state(self) -> dict:
+        try:
+            return json.loads(self.state_file.read_text())
+        except FileNotFoundError:
+            return {}
+
+    def save_state(self, state: dict) -> None:
+        tmp = self.state_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=1, ensure_ascii=False))
+        os.replace(tmp, self.state_file)
+
+
+def load() -> Config:
+    data = {}
+    if config_file().exists():
+        data = tomllib.loads(config_file().read_text())
+    home = os.environ.get("BOU_HOME") or data.get("home")
+    if not home:
+        raise BouError("Data folder not configured. Run: bou init /path/to/data")
+    home = Path(home).expanduser()
+    if not (home / "raw").is_dir():
+        raise BouError(f"{home}/raw not found. Is the disk mounted? (if new: bou init {home})")
+    folders = {a: [Path(p).expanduser() for p in ps] for a, ps in data.get("folders", {}).items()}
+    if unknown := set(folders) - set(AGENTS):
+        raise BouError(f"Unknown agents in {config_file()}: {', '.join(sorted(unknown))}")
+    return Config(home, folders)
