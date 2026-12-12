@@ -1,7 +1,7 @@
 """Encrypted off-site copy: a local restic repository, pushed as files to a private git remote.
 
 restic never rewrites its pack files, so git only ever has to add new ones. Only what cannot
-be rebuilt is copied (raw/ and notes/); old snapshots are never removed.
+be rebuilt is copied (raw/, notes/ and wiki/); old snapshots are never removed.
 """
 import os
 import shutil
@@ -12,7 +12,7 @@ from pathlib import Path
 from .config import BouError, Config
 
 EVERY = timedelta(hours=23)
-PATHS = ("raw", "notes", ".git", ".gitignore", "state.json")
+PATHS = ("raw", "notes", "wiki", ".git", ".gitignore", "state.json")
 
 
 def _run(cmd: list[str], **kw) -> str:

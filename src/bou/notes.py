@@ -1,4 +1,4 @@
-"""The user's own notes: second source of truth, in a local git."""
+"""The user's own notes: second source of truth, in a local git (shared with wiki/)."""
 import os
 import subprocess
 from datetime import datetime
@@ -36,4 +36,4 @@ def commit(cfg: Config) -> None:
     git = ["git", "-C", str(cfg.home)]
     subprocess.run([*git, "add", "-A"], check=True)
     if subprocess.run([*git, "diff", "--cached", "--quiet"]).returncode:
-        subprocess.run([*git, "commit", "-qm", f"Notes {datetime.now():%Y-%m-%d %H:%M}"], check=True)
+        subprocess.run([*git, "commit", "-qm", f"Notes and wiki {datetime.now():%Y-%m-%d %H:%M}"], check=True)

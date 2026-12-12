@@ -16,7 +16,8 @@
 
 ## Architecture
 
-`raw/` (originals) → `text/` (Markdown) → `index.db` (SQLite FTS5). `notes/` is the other
+`raw/` (originals) → `text/` (Markdown) → `index.db` (SQLite FTS5). `wiki/` holds optional summaries
+written by agents (searchable, in git, backed up; `bou` never writes there). `notes/` is the other
 source of truth. The CLI and the MCP server share the same search (`index.py`).
 
 - **Claude Code**: one JSONL per session, one record per content block. What the person

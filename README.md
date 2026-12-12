@@ -47,7 +47,7 @@ its transcripts for longer.
 | `bou show 4059f0e5` | show a conversation (`--start`, `--lines`) |
 | `bou add "text" -t "title"` | save a note to `notes/inbox/` |
 | `bou status` | counts, last import and errors |
-| `bou sync` | `import` + `build` + commit the notes |
+| `bou sync` | `import` + `build` + commit the notes and the wiki |
 | `bou backup` | encrypted snapshot, pushed to git (`sync` does it once a day) |
 | `bou build --all` | rebuild all of `text/` from `raw/` |
 
@@ -66,6 +66,7 @@ Over MCP, agents get `search`, `show` and `remember` (save a note).
   raw/       originals, read-only; nothing is ever deleted
   text/      Markdown generated from raw/ (do not edit it: it gets regenerated)
   notes/     your own notes, in a local git repository
+  wiki/      optional: pages written by an agent that sum up conversations, in the same repository
   index.db   search index (safe to delete; `bou build` recreates it)
 ```
 
@@ -95,7 +96,7 @@ claude-code = ["~/.claude", "~/.claude-work"]
 
 ## Backup
 
-`raw/` and `notes/` can be saved, encrypted with restic, to a private git repository.
+`raw/`, `notes/` and `wiki/` can be saved, encrypted with restic, to a private git repository.
 Add this to `config.toml`:
 
 ```toml

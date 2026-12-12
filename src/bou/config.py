@@ -57,6 +57,7 @@ class Config:
     raw = property(lambda s: s.home / "raw")
     text = property(lambda s: s.home / "text")
     notes = property(lambda s: s.home / "notes")
+    wiki = property(lambda s: s.home / "wiki")
     db = property(lambda s: s.home / "index.db")
     state_file = property(lambda s: s.home / "state.json")
 

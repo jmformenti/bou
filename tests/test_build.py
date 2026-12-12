@@ -189,6 +189,18 @@ def test_search(cfg):
         index.show(cfg, "../../etc/passwd")
 
 
+def test_wiki_is_searchable(cfg):
+    page = cfg.wiki / "shop/payments.md"
+    page.parent.mkdir(parents=True)
+    page.write_text("# Payments\n\nRefunds go through the ledger.\n")
+    (cfg.wiki / "log.md").write_text("ledger\n")
+    index.update(cfg)
+    hits = index.search(cfg, "ledger", project="shop", agent="wiki")
+    assert [h.id for h in hits] == ["wiki/shop/payments"]
+    assert len(index.search(cfg, "ledger")) == 1
+    assert "Refunds" in index.show(cfg, hits[0].id)
+
+
 def test_notes_are_searchable(cfg):
     build.run(cfg)
     p = notes.add(cfg, "El NAS és a 10.0.0.2", "NAS")

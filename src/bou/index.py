@@ -1,4 +1,4 @@
-"""Full-text search (SQLite FTS5) over text/ and notes/. index.db is disposable."""
+"""Full-text search (SQLite FTS5) over text/, notes/ and wiki/. index.db is disposable."""
 import json
 import re
 import sqlite3
@@ -12,8 +12,10 @@ from pathlib import Path
 from .config import BouError, Config
 
 SCHEMA_VERSION = 1
+WIKI_SKIP = ("AGENTS.md", "log.md")  # rules and log: nothing to search for
 CHUNK = 1500  # approximate characters per chunk
 PARTIAL_PENALTY = 0.75
+WIKI_BOOST = 1.5  # a summary should come before the conversations it sums up
 LONG_WORD = 8
 SCHEMA = """
 CREATE TABLE docs(id INTEGER PRIMARY KEY, file TEXT UNIQUE, sig TEXT, ref TEXT, title TEXT,
@@ -88,8 +90,10 @@ def chunks(text: str, skip: int) -> list[tuple[int, str]]:
 
 def _files(cfg: Config) -> dict[str, Path]:
     found = {}
-    for base in (cfg.text, cfg.notes):
+    for base in (cfg.text, cfg.notes, cfg.wiki):
         for f in base.rglob("*.md"):
+            if base == cfg.wiki and f.name in WIKI_SKIP:
+                continue
             if not any(p.startswith(".") for p in f.relative_to(cfg.home).parts):
                 found[str(f.relative_to(cfg.home))] = f
     return found
@@ -123,20 +127,22 @@ def update(cfg: Config) -> int:
                     drop(known[name][0])
                 text = f.read_text(encoding="utf-8", errors="replace")
                 meta, skip = _front_matter(text)
-                note = name.startswith("notes/")
+                own = name.split("/")[0] if name.startswith(("notes/", "wiki/")) else ""
                 heading = re.search(r"^# (.+)$", text, re.M)
                 title = meta.get("title") or (heading[1] if heading else f.stem)
                 date = meta.get("date") or datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
-                ref = name.removesuffix(".md") if note else meta.get("session_id", f.stem)[-8:]
+                ref = name.removesuffix(".md") if own else meta.get("session_id", f.stem)[-8:]
+                # wiki/<project>/page.md
+                project = name.split("/")[1] if own == "wiki" and name.count("/") > 1 else meta.get("project", "")
                 doc = db.execute(
                     "INSERT INTO docs(file, sig, ref, title, agent, date, project, partial) VALUES (?,?,?,?,?,?,?,?)",
-                    (name, sig, ref, title, "notes" if note else meta.get("agent", ""), date,
-                     meta.get("project", ""), meta.get("partial") == "true"),
+                    (name, sig, ref, title, own or meta.get("agent", ""), date,
+                     project, meta.get("partial") == "true"),
                 ).lastrowid
                 for line, body in chunks(text, skip):
                     cid = db.execute("INSERT INTO chunks(doc, line) VALUES (?,?)", (doc, line)).lastrowid
                     db.execute("INSERT INTO fts(rowid, title, project, body) VALUES (?,?,?,?)",
-                               (cid, title, meta.get("project", ""), body))
+                               (cid, title, project, body))
                 done += 1
             return done
 
@@ -189,6 +195,8 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
         matched = Counter(r[0] for t in terms for r in db.execute("SELECT rowid FROM fts WHERE fts MATCH ?", (t,)))
         for r in db.execute(sql, args):
             score = r["score"] * (PARTIAL_PENALTY if r["partial"] else 1)  # bm25: the more negative, the better
+            if r["agent"] == "wiki":
+                score *= WIKI_BOOST
             if terms:
                 score *= matched[r["chunk"]] / len(terms)
             if r["id"] not in best or score < best[r["id"]][0]:
@@ -203,7 +211,7 @@ def find(cfg: Config, ref: str) -> Path:
     ref = ref.strip().removesuffix(".md")
     with closing(_open(cfg)) as db:
         files = [r["file"] for r in db.execute(
-            "SELECT file FROM docs WHERE ref = ?1 OR file = ?1 || '.md' OR (length(?1) > 8 AND agent != 'notes' AND ref = substr(?1, -8))", (ref,))]
+            "SELECT file FROM docs WHERE ref = ?1 OR file = ?1 || '.md' OR (length(?1) > 8 AND agent NOT IN ('notes', 'wiki') AND ref = substr(?1, -8))", (ref,))]
     if not files:
         raise BouError(f"No document with id {ref}")
     if len(files) > 1:

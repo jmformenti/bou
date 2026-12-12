@@ -10,7 +10,7 @@ from pathlib import Path
 from . import backup, build, config, importer, index, notes
 from .config import BouError
 
-GITIGNORE = "/*\n!/.gitignore\n!/notes/\n"
+GITIGNORE = "/*\n!/.gitignore\n!/notes/\n!/wiki/\n"
 
 
 @contextmanager
@@ -157,14 +157,14 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("build", help="convert raw/ to Markdown")
     p.add_argument("--all", action="store_true", help="rebuild everything from scratch")
     p.set_defaults(fn=cmd_build)
-    p = sub.add_parser("sync", help="import + build + commit notes to git (for cron)")
+    p = sub.add_parser("sync", help="import + build + commit notes and wiki to git (for cron)")
     p.set_defaults(fn=cmd_sync)
-    p = sub.add_parser("backup", help="encrypted snapshot of raw/ and notes/, pushed to git (sync does it daily)")
+    p = sub.add_parser("backup", help="encrypted snapshot of raw/, notes/ and wiki/, pushed to git (sync does it daily)")
     p.set_defaults(fn=cmd_backup)
-    p = sub.add_parser("search", help="search conversations and notes")
+    p = sub.add_parser("search", help="search conversations, notes and wiki")
     p.add_argument("query", nargs="+")
     p.add_argument("-p", "--project", default="", help="text contained in the project path")
-    p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity or notes")
+    p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, notes or wiki")
     p.add_argument("--since", default="", help="YYYY-MM-DD")
     p.add_argument("-n", "--limit", type=int, default=10)
     p.add_argument("--json", action="store_true")
