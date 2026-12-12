@@ -26,6 +26,17 @@ _QUOTED = re.compile(rf"(?i)({_KEY}\\?[\"']?\s*[:=]\s*\\?[\"'])([^\"'\\\n]{{6,}}
 _BARE = re.compile(rf"(?i)({_KEY}\\?[\"']?\s*[:=]\s*)([A-Za-z0-9_\-/+=.!@#%&*]{{8,}})")
 
 
+# Written by a person in a sentence: "password: abc123", "credentials: admin / abc123"
+_PROSE = re.compile(
+    r"(?i)(\b(?:password|passwd|pwd|contrasenya|contraseña|clau)\b\s*(?:[:=]|\bés\b|\bes\b|\bis\b)\s*[\"'`]?)"
+    r"(?!\[SECRET)(?=[^\s\"'`,;]*\d)(?=[^\s\"'`,;]*[a-z])([^\s\"'`,;()]{5,})")
+_VALUE = r"(?!\[SECRET)(?=[^\s/]*\d)(?=[^\s/]*[a-z])([^\s/,;()\"'`]{5,})(?![^\s]*/)"
+_PAIR = re.compile(
+    # "credentials: bob / abc123", and "admin/abc123" with the usual account names
+    r"(?i)(\b(?:credencials|credenciales|credentials|login|user|usuari|usuario)\b[^\n/]{0,20}?:?\s*[\w.@-]{2,40} / "
+    r"|(?<![\w/.-])(?:admin|root)[`\"']? ?/ ?[`\"']?)" + _VALUE)
+
+
 def _generic(m: re.Match) -> str:
     value, tail = m[2], m[3] if m.re.groups > 2 else ""
     if _PLACEHOLDER.match(value) or " " in value:
@@ -40,4 +51,14 @@ def redact(text: str) -> str:
         text = rx.sub(f"[SECRET:{name}]", text)
     text = _URL.sub(lambda m: m[0] if _PLACEHOLDER.match(m[2]) else f"{m[1]}[SECRET:url]{m[3]}", text)
     text = _AUTH.sub(lambda m: f"{m[1]}[SECRET:auth-header]" if re.search(r"\d", m[2]) else m[0], text)
+    found = set()
+
+    def person(m: re.Match) -> str:
+        found.add(m[2])
+        return f"{m[1]}[SECRET:credential]"
+
+    text = _PAIR.sub(person, _PROSE.sub(person, text))
+    # Once known, hide it however it is written in the rest of the conversation
+    for value in found:
+        text = re.sub(rf"(?<!\w){re.escape(value)}(?!\w)", "[SECRET:credential]", text)
     return _BARE.sub(_generic, _QUOTED.sub(_generic, text))

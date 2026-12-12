@@ -154,6 +154,7 @@ def test_error_is_cut():
 @pytest.mark.parametrize("secret", [
     JWT, "ghp_" + "a1B2" * 9, "sk-ant-" + "api03-" + "x9" * 12, "AKIA" + "ABCDEFGH12345678",
     "postgres://app:" + "s3cretpw@db/x", 'password: "' + 'hunter2222"', "API_KEY=" + "abc123def456",
+    "password: " + "horse7", "credencials: admin / " + "horse7", "user: bob / " + "horse7",
 ])
 def test_secrets(secret):
     out = redact(f"abans {secret} després")
@@ -161,7 +162,13 @@ def test_secrets(secret):
     assert redact(out) == out
 
 
-@pytest.mark.parametrize("code", ["token = request.headers", "password: string", 'password: "<la teva>"', "secret_key=settings.KEY"])
+def test_known_secret_is_hidden_everywhere():
+    assert "horse7" not in redact("credentials: bob / horse7\nthen I typed horse7 (`horse7`).")
+    assert "horse7" not in redact("login with `admin`/`horse7`")
+
+
+@pytest.mark.parametrize("code", ["token = request.headers", "password: string", 'password: "<la teva>"', "secret_key=settings.KEY",
+                                  "user: api/v1beta2 routes", "usuari /home/user1/dir2/x", "la clau és fer-ho bé"])
 def test_code_is_not_a_secret(code):
     assert redact(code) == code
 
