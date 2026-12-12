@@ -48,10 +48,13 @@ Keep it up to date with cron:
 
 | Agent | Keeps them | What to do |
 |---|---|---|
-| Claude Code | 30 days by default | set, for example, `"cleanupPeriodDays": 365` in `~/.claude/settings.json` |
+| Claude Code | 30 days by default (no limit for sessions from Claude Desktop, since 2.1.248) | set, for example, `"cleanupPeriodDays": 365` in `~/.claude/settings.json` |
 | Codex | until you delete them | nothing |
-| Antigravity CLI | all of them since 1.5.15; before, the 500 most recent | update it |
-| Antigravity app | no documented limit | nothing |
+| Antigravity | all of them since the app 2.35 and the CLI 1.5.15 (November 2026); before, the 500 most recent | run `bou sync` often; see the limitation below before updating |
+
+**Antigravity limitation:** only `.pb` conversations are converted to text (tested with the app
+1.23). The CLI, and probably newer versions of the app, save them as SQLite (`.db`): `bou` copies
+those files to `raw/` but cannot search them yet.
 
 ## Usage
 
