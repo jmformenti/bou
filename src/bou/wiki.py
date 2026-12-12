@@ -35,9 +35,12 @@ Pages that sum up, by topic, what the conversations say. Agents write them; a pe
 - A conversation tells what was said that day, not what is true now. Check the code when there is some, and mark it: `[code 1a2b3c4]`.
 - What an agent proposes is not a decision. It is one only if the person accepted it or it is in the code.
 - The latest wins. Keep the replaced decision in one line starting with "Before:".
-- Write what would be hard to find again: decisions and reasons, problems and causes, what was ruled out.
+- Write only what can change a future decision or save debugging time: decisions and reasons, problems and causes. \
+Not what the code already shows, nor solved problems that cannot come back.
+- Ruled-out attempts: one line with the reason, and only if somebody could try them again.
 - Never write credentials.
-- Short pages, one per topic, all listed in `index.md`.
+- One page, one topic. Split a page that mixes two that would be looked up separately. There is no length limit. List every page in `index.md`.
+- When you edit a page, go over all of it: remove or merge what is outdated, repeated or too detailed. Say in the final summary what you removed and why.
 - When done, add a line to `log.md`: `## [date] ingest | what`.
 """
 PROMPT = """\
@@ -53,13 +56,12 @@ How to work:
 - The wiki may already contain newer information than a source: the date decides, not the order in which you read.
 - Agents often claim that something is done or fixed when it was not. Check it in the code if you can; if you cannot, \
 say who claimed it or leave it out.
-- Most conversations deserve a line or nothing. Do not add a page if an existing one fits, and do not write what \
-anybody can see in the code.
+- Most conversations deserve a line or nothing. Do not add a page if an existing one fits.
 - Only create or edit .md files in wiki/{project}/, plus wiki/index.md and wiki/log.md. Write in the language of the wiki.
 - Always add the line to wiki/log.md, even if nothing else changed.
 
 Your final answer becomes the commit message. In the language of the wiki and at most 15 lines of plain text: what \
-changed in each page and why, which earlier statements you corrected, and what you could not confirm.
+changed in each page and why, what you removed, which earlier statements you corrected, and what you could not confirm.
 """
 
 
