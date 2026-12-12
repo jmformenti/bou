@@ -199,6 +199,7 @@ def test_wiki_is_searchable(cfg):
     assert [h.id for h in hits] == ["wiki/shop/payments"]
     assert len(index.search(cfg, "ledger")) == 1
     assert "Refunds" in index.show(cfg, hits[0].id)
+    assert index.show(cfg, "wiki/log") == "ledger"
 
 
 def test_notes_are_searchable(cfg):

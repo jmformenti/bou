@@ -209,6 +209,8 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
 def find(cfg: Config, ref: str) -> Path:
     """File for an id: the 8 characters, the full session id or a note name."""
     ref = ref.strip().removesuffix(".md")
+    if ref in {f"wiki/{n.removesuffix('.md')}" for n in WIKI_SKIP} and (cfg.home / f"{ref}.md").exists():
+        return cfg.home / f"{ref}.md"  # not searchable, but whoever edits the wiki needs them
     with closing(_open(cfg)) as db:
         files = [r["file"] for r in db.execute(
             "SELECT file FROM docs WHERE ref = ?1 OR file = ?1 || '.md' OR (length(?1) > 8 AND agent NOT IN ('notes', 'wiki') AND ref = substr(?1, -8))", (ref,))]
