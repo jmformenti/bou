@@ -53,6 +53,9 @@ class Config:
     folders: dict[str, list[Path]] = field(default_factory=dict)  # overrides of the default folders
     machine: str = field(default_factory=socket.gethostname)
     backup: Backup | None = None
+    wiki_code: dict[str, Path] = field(default_factory=dict)  # project -> its git repository
+    wiki_model: str = ""  # empty: Claude Code's default
+    wiki_max_usd: float = 5  # per run
 
     raw = property(lambda s: s.home / "raw")
     text = property(lambda s: s.home / "text")
@@ -96,4 +99,7 @@ def load() -> Config:
             raise BouError(f"[backup] needs repo in {config_file()}")
         password = Path(b.get("password_file") or config_file().with_name("backup-password")).expanduser()
         backup = Backup(Path(b["repo"]).expanduser(), password, tuple(b.get("exclude", ())))
-    return Config(home, folders, backup=backup)
+    wiki = data.get("wiki", {})
+    code = {name: Path(p).expanduser() for name, p in wiki.get("code", {}).items()}
+    return Config(home, folders, backup=backup, wiki_code=code, wiki_model=wiki.get("model", ""),
+                  wiki_max_usd=wiki.get("max_usd", 5))

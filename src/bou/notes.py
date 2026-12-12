@@ -32,8 +32,10 @@ def add(cfg: Config, text: str, title: str = "", source: str = "user") -> Path:
     return path
 
 
-def commit(cfg: Config) -> None:
+def commit(cfg: Config, message: str = "") -> str:
+    """Commit notes/ and wiki/ if they changed. Returns the latest commit."""
     git = ["git", "-C", str(cfg.home)]
     subprocess.run([*git, "add", "-A"], check=True)
     if subprocess.run([*git, "diff", "--cached", "--quiet"]).returncode:
-        subprocess.run([*git, "commit", "-qm", f"Notes and wiki {datetime.now():%Y-%m-%d %H:%M}"], check=True)
+        subprocess.run([*git, "commit", "-qm", message or f"Notes and wiki {datetime.now():%Y-%m-%d %H:%M}"], check=True)
+    return subprocess.run([*git, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()

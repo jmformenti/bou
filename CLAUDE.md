@@ -17,7 +17,7 @@
 ## Architecture
 
 `raw/` (originals) → `text/` (Markdown) → `index.db` (SQLite FTS5). `wiki/` holds optional summaries
-written by agents (searchable, in git, backed up; `bou` never writes there). `notes/` is the other
+written by agents (searchable, in git, backed up). `notes/` is the other
 source of truth. The CLI and the MCP server share the same search (`index.py`).
 
 - **Claude Code**: one JSONL per session, one record per content block. What the person
@@ -33,6 +33,8 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
   files without starting the container.
 - **Backup** (`backup.py`): restic repository committed to git as plain files. Never run
   `prune`: rewriting packs would make the git history grow for nothing.
+- **Wiki** (`wiki.py`): the agent gets a temporary copy and never touches the data folder; `bou`
+  checks the result and commits it. `state.json` remembers the turns processed per conversation.
 - **File names** come from the session's *first* title, so they survive title changes.
 - **Ranking**: best chunk per conversation, scaled by how many query words it has. Words of
   8+ letters lose the last 3, to match across languages. Adding up several chunks was

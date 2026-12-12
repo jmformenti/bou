@@ -49,6 +49,7 @@ its transcripts for longer.
 | `bou add "text" -t "title"` | save a note to `notes/inbox/` |
 | `bou status` | counts, last import and errors |
 | `bou sync` | `import` + `build` + commit the notes and the wiki |
+| `bou wiki my-app` | update the wiki pages of a project (see below) |
 | `bou backup` | encrypted snapshot, pushed to git (`sync` does it once a day) |
 | `bou build --all` | rebuild all of `text/` from `raw/` |
 
@@ -84,6 +85,27 @@ home = "~/bou"
 
 [folders]   # optional: replaces an agent's default folders
 claude-code = ["~/.claude", "~/.claude-work"]
+```
+
+## Wiki
+
+`wiki/` is an optional layer on top of the conversations: short pages per topic, with the date and
+the conversation behind each statement. `bou wiki my-app` starts or updates the pages of one
+project; `bou wiki` updates every project that already has pages.
+
+It runs Claude Code without a screen, **which uses your plan or API credit**. Nothing runs if
+nothing is new. Each run takes up to 250 KB of sources, oldest first, and skips conversations
+active in the last 24 hours. The agent works on a copy, with no terminal, network or MCP, and
+the result is one commit that you can review with `git show` or undo with `git revert`.
+**Do review it:** it can take a proposal for a decision. The rules it follows are in
+`wiki/AGENTS.md`, and you can edit them.
+
+```toml
+[wiki]                       # optional
+max_usd = 5                  # limit per run, in API prices
+model = "sonnet"             # default: the one Claude Code uses
+[wiki.code]
+my-app = "~/projects/my-app" # lets it check statements against the main branch
 ```
 
 ## Privacy
