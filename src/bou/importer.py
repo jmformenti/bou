@@ -74,12 +74,12 @@ def store(raw: Path, dst: Path, src: BinaryIO, mtime_ns: int) -> str:
         tmp.unlink(missing_ok=True)
 
 
-def import_folder(raw: Path, src: Path, dst: Path, paths: tuple[str, ...]) -> tuple[Counter, list[str]]:
+def import_folder(raw: Path, src: Path, dst: Path, paths: tuple[str, ...], skip: tuple[str, ...] = ()) -> tuple[Counter, list[str]]:
     count, errors = Counter(), []
 
     def one(f: Path) -> None:
         try:
-            if f.is_symlink() or not f.is_file():
+            if f.suffix in skip or f.is_symlink() or not f.is_file():
                 return
             st = f.stat()
             target = dst / f.relative_to(src)
@@ -104,13 +104,13 @@ def import_folder(raw: Path, src: Path, dst: Path, paths: tuple[str, ...]) -> tu
     return count, errors
 
 
-def import_tar(raw: Path, stream: BinaryIO, dst: Path) -> Counter:
+def import_tar(raw: Path, stream: BinaryIO, dst: Path, skip: tuple[str, ...] = ()) -> Counter:
     """Store the files of a streamed tar (the output of `docker cp`)."""
     count = Counter()
     with tarfile.open(fileobj=stream, mode="r|*") as tar:
         for m in tar:
             rel = PurePosixPath(m.name)
-            if not m.isfile() or rel.is_absolute() or ".." in rel.parts:
+            if not m.isfile() or rel.suffix in skip or rel.is_absolute() or ".." in rel.parts:
                 continue
             target, mtime_ns = dst / rel, int(m.mtime * 1e9)
             if unchanged(target, m.size, mtime_ns):
@@ -147,12 +147,12 @@ def container_homes(info: dict, diff: str, host_home: Path) -> list[str]:
     return sorted(homes)
 
 
-def _copy_out(raw: Path, container: str, path: str, dst: Path) -> Counter:
+def _copy_out(raw: Path, container: str, path: str, dst: Path, skip: tuple[str, ...]) -> Counter:
     with tempfile.TemporaryFile() as err:
         proc = subprocess.Popen(["docker", "cp", f"{container}:{path}", "-"], stdout=subprocess.PIPE, stderr=err)
         failure = None
         try:
-            count = import_tar(raw, proc.stdout, dst)
+            count = import_tar(raw, proc.stdout, dst, skip)
         except tarfile.ReadError as e:
             count, failure = Counter(), e
         finally:
@@ -190,7 +190,7 @@ def import_containers(cfg: Config, state: dict) -> tuple[dict[str, Counter], lis
                     for i, d in enumerate(agent.dirs):
                         origin = f"docker-{name}" + (f"+{Path(d).name}" if i else "")
                         for p in agent.paths:
-                            c = _copy_out(cfg.raw, cid, f"{home}/{d}/{p}", cfg.raw / agent.name / origin)
+                            c = _copy_out(cfg.raw, cid, f"{home}/{d}/{p}", cfg.raw / agent.name / origin, agent.skip)
                             if c:
                                 results.setdefault(f"{agent.name} · {origin}", Counter()).update(c)
             if not running:
@@ -208,7 +208,7 @@ def run(cfg: Config, containers: bool = True) -> tuple[dict[str, Counter], list[
             if not src.is_dir():
                 continue
             origin = cfg.machine + (f"+{src.name.lstrip('.')}" if i else "")
-            c, e = import_folder(cfg.raw, src, cfg.raw / agent.name / origin, agent.paths)
+            c, e = import_folder(cfg.raw, src, cfg.raw / agent.name / origin, agent.paths, agent.skip)
             results.setdefault(f"{agent.name} · {origin}", Counter()).update(c)
             errors += e
     state = cfg.load_state()

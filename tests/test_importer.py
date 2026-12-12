@@ -81,6 +81,13 @@ def test_single_file_path(raw, src):
     assert (dict(c), e) == ({"new": 1}, [])
 
 
+def test_skipped_suffixes(raw, src):
+    write(src / "projects/p/a.png", "x", 100)
+    c, _ = importer.import_folder(raw, src, raw / "a/o", ("projects",), (".png",))
+    c += importer.import_tar(raw, make_tar({"projects/b.png": b"x"}), raw / "a/d", (".png",))
+    assert not c
+
+
 def make_tar(files):
     b = io.BytesIO()
     with tarfile.open(fileobj=b, mode="w") as t:

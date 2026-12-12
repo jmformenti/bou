@@ -16,9 +16,10 @@ class AgentSpec:
     name: str
     dirs: tuple[str, ...]  # relative to the home folder
     paths: tuple[str, ...]  # what gets copied; everything else (credentials included) is ignored
+    skip: tuple[str, ...] = ()  # file suffixes to leave out
 
 
-_ANTIGRAVITY = ("conversations", "implicit", "brain", "annotations", "knowledge", "browser_recordings")
+_ANTIGRAVITY = ("conversations", "implicit", "brain", "annotations", "knowledge")  # not browser_recordings: gigabytes of frames
 AGENTS = {
     a.name: a
     for a in (
@@ -28,6 +29,7 @@ AGENTS = {
             "antigravity",
             (".gemini/antigravity", ".gemini/antigravity-ide", ".gemini/antigravity-cli"),
             _ANTIGRAVITY,
+            (".png", ".webp"),  # browser screenshots
         ),
     )
 }

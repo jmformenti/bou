@@ -71,7 +71,8 @@ Over MCP, agents get `search`, `show` and `remember` (save a note).
 
 What gets into `text/`: your messages, the agent's replies, one line per tool call and
 the output of failed calls (up to 1,500 characters). Reasoning, other tool output, system
-notices and subagent transcripts stay in `raw/` only. When Claude Code has already deleted
+notices and subagent transcripts stay in `raw/` only. Antigravity's browser recordings and
+screenshots are not copied at all. When Claude Code has already deleted
 a transcript, the prompts left in its `history.jsonl` are kept and marked `partial: true`.
 
 Settings live in `~/.config/bou/config.toml`:
@@ -101,7 +102,7 @@ Add this to `config.toml`:
 [backup]
 repo = "~/.local/share/bou/backup"              # ideally on another disk
 password_file = "~/.config/bou/backup-password"  # this is the default
-exclude = ["raw/**/browser_recordings"]         # optional, restic patterns
+exclude = ["raw/antigravity"]                   # optional, restic patterns
 ```
 
 ```bash
