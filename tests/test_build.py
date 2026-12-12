@@ -189,6 +189,20 @@ def test_search(cfg):
         index.show(cfg, "../../etc/passwd")
 
 
+def test_list_without_query(cfg):
+    for ref, first, last in (("aaaa1111", "01-01", "03-05"), ("bbbb2222", "02-01", "02-01")):
+        (cfg.text / f"{ref}.md").write_text(
+            f'---\nsession_id: "{ref}"\nagent: codex\ndate: 2026-{first}T10:00:00\nupdated: 2026-{last}T10:00:00\nproject: "/shop"\n---\n\n# x\n')
+    cfg.wiki.mkdir()
+    (cfg.wiki / "index.md").write_text("# Index\n")
+    index.update(cfg)
+    ids = lambda **k: [h.id for h in index.search(cfg, " ", **k)]
+    assert ids() == ["aaaa1111", "bbbb2222"]  # latest activity first, no wiki pages
+    assert ids(project="shop", since="2026-03-01") == ["aaaa1111"]  # started earlier, went on
+    assert "there may be more" in index.format_hits(cfg, index.search(cfg, "", limit=1), 1)
+    assert "2026-01-01 → 2026-03-05" in index.format_hits(cfg, index.search(cfg, "", limit=1), 1)
+
+
 def test_wiki_is_searchable(cfg):
     page = cfg.wiki / "shop/payments.md"
     page.parent.mkdir(parents=True)

@@ -43,6 +43,7 @@ its transcripts for longer.
 
 | Command | What it does |
 |---|---|
+| `bou search -p my-app --since 2026-01-31` | no words: list the conversations active since that day |
 | `bou search duplicate detection -p my-app` | search (`"in quotes"` = exact phrase; also `-a`, `--since`, `-n`, `--json`) |
 | `bou show 4059f0e5` | show a conversation (`--start`, `--lines`) |
 | `bou add "text" -t "title"` | save a note to `notes/inbox/` |

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .config import BouError, Config
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 WIKI_SKIP = ("AGENTS.md", "log.md")  # rules and log: nothing to search for
 CHUNK = 1500  # approximate characters per chunk
 PARTIAL_PENALTY = 0.75
@@ -19,7 +19,7 @@ WIKI_BOOST = 1.5  # a summary should come before the conversations it sums up
 LONG_WORD = 8
 SCHEMA = """
 CREATE TABLE docs(id INTEGER PRIMARY KEY, file TEXT UNIQUE, sig TEXT, ref TEXT, title TEXT,
-                  agent TEXT, date TEXT, project TEXT, partial INTEGER);
+                  agent TEXT, date TEXT, updated TEXT, project TEXT, partial INTEGER);
 CREATE TABLE chunks(id INTEGER PRIMARY KEY, doc INTEGER, line INTEGER);
 CREATE INDEX chunks_doc ON chunks(doc);
 CREATE VIRTUAL TABLE fts USING fts5(title, project, body, tokenize='unicode61 remove_diacritics 2');
@@ -39,6 +39,7 @@ class Hit:
     title: str
     agent: str
     date: str
+    updated: str  # last message
     project: str
     partial: bool
     line: int
@@ -135,8 +136,9 @@ def update(cfg: Config) -> int:
                 # wiki/<project>/page.md
                 project = name.split("/")[1] if own == "wiki" and name.count("/") > 1 else meta.get("project", "")
                 doc = db.execute(
-                    "INSERT INTO docs(file, sig, ref, title, agent, date, project, partial) VALUES (?,?,?,?,?,?,?,?)",
+                    "INSERT INTO docs(file, sig, ref, title, agent, date, updated, project, partial) VALUES (?,?,?,?,?,?,?,?,?)",
                     (name, sig, ref, title, own or meta.get("agent", ""), date,
+                     meta.get("updated") or date,
                      project, meta.get("partial") == "true"),
                 ).lastrowid
                 for line, body in chunks(text, skip):
@@ -170,12 +172,20 @@ def _open(cfg: Config) -> sqlite3.Connection:
     return _connect(cfg.db)
 
 
+def _hit(r: sqlite3.Row, line: int, snippet: str) -> Hit:
+    return Hit(r["ref"], r["title"], r["agent"], r["date"], r["updated"], r["project"], bool(r["partial"]), line, snippet, r["file"])
+
+
 def search(cfg: Config, query: str, project: str = "", agent: str = "", since: str = "", limit: int = 10) -> list[Hit]:
+    """Best matches first. Without a query, every conversation and note that passes the filters, latest first."""
+    listing = not query.strip()
     phrases, terms = parse_query(query)
-    if not phrases and not terms:
+    if not listing and not phrases and not terms:
         return []
     anything = " OR ".join(terms + phrases)
     where, args = ["fts MATCH ?"], [f"({' AND '.join(phrases)}) AND ({anything})" if phrases else anything]
+    if listing:
+        where, args = ["1"] if agent else ["d.agent != 'wiki'"], []
     if project:
         where.append("instr(lower(d.project || ' ' || d.file), lower(?)) > 0")
         args.append(project)
@@ -183,8 +193,12 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
         where.append("instr(d.agent, lower(?)) > 0")
         args.append(agent)
     if since:
-        where.append("d.date >= ?")
+        where.append("d.updated >= ?")  # also the ones that started earlier and went on
         args.append(since)
+    if listing:
+        with closing(_open(cfg)) as db:
+            return [_hit(r, 1, "") for r in db.execute(
+                f"SELECT d.* FROM docs d WHERE {' AND '.join(where)} ORDER BY d.updated DESC, d.file LIMIT ?", (*args, limit))]
     sql = f"""SELECT d.*, c.id AS chunk, c.line, bm25(fts, 3.0, 2.0, 1.0) AS score,
                      snippet(fts, 2, '«', '»', '…', 40) AS snip
               FROM fts JOIN chunks c ON c.id = fts.rowid JOIN docs d ON d.id = c.doc
@@ -202,8 +216,7 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
             if r["id"] not in best or score < best[r["id"]][0]:
                 best[r["id"]] = (score, r)
     rows = [r for _, r in sorted(best.values(), key=lambda x: (x[0], x[1]["file"]))[:limit]]
-    return [Hit(r["ref"], r["title"], r["agent"], r["date"], r["project"], bool(r["partial"]), r["line"],
-                re.sub(r"\s+", " ", r["snip"]).strip(), r["file"]) for r in rows]
+    return [_hit(r, r["line"], re.sub(r"\s+", " ", r["snip"]).strip()) for r in rows]
 
 
 def find(cfg: Config, ref: str) -> Path:
@@ -248,13 +261,17 @@ def stale_warning(cfg: Config) -> str:
     return ""
 
 
-def format_hits(cfg: Config, hits: list[Hit]) -> str:
+def format_hits(cfg: Config, hits: list[Hit], listing_limit: int = 0) -> str:
     out = [w] if (w := stale_warning(cfg)) else []
     if not hits:
         out.append("No results.")
     for h in hits:
         extra = " · prompts only" if h.partial else ""
-        out.append(f"[{h.id}] {h.title}\n  {h.date[:10]} · {h.agent} · {h.project or h.file}{extra} · line {h.line}\n  {h.snippet}")
+        days = h.date[:10] + (f" → {h.updated[:10]}" if h.updated[:10] > h.date[:10] else "")
+        where = f" · line {h.line}\n  {h.snippet}" if h.snippet else ""
+        out.append(f"[{h.id}] {h.title}\n  {days} · {h.agent} · {h.project or h.file}{extra}{where}")
+    if listing_limit and len(hits) >= listing_limit:
+        out.append(f"[first {listing_limit} only: there may be more; raise limit]")
     return "\n\n".join(out)
 
 

@@ -48,6 +48,10 @@ class Conversation:
     def date(self) -> datetime | None:
         return next((m.time for m in self.messages if m.time), None)
 
+    @property
+    def updated(self) -> datetime | None:
+        return max((m.time for m in self.messages if m.time), default=None)
+
 
 def parse_time(value) -> datetime | None:
     """ISO 8601 or epoch (seconds or milliseconds) to local time."""
@@ -118,6 +122,7 @@ def render(c: Conversation) -> tuple[str, str] | None:
         f"agent: {c.agent}",
         f"session_id: {yaml_str(c.session_id)}",
         f"date: {c.date:%Y-%m-%dT%H:%M:%S}",
+        f"updated: {c.updated:%Y-%m-%dT%H:%M:%S}",
         f"project: {yaml_str(c.path)}",
     ]
     if c.models:

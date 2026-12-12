@@ -99,8 +99,9 @@ def cmd_backup(args) -> int:
 
 def cmd_search(args) -> int:
     cfg = config.load()
-    hits = index.search(cfg, " ".join(args.query), args.project, args.agent, args.since, args.limit)
-    print((index.as_json if args.json else index.format_hits)(cfg, hits))
+    query = " ".join(args.query)
+    hits = index.search(cfg, query, args.project, args.agent, args.since, args.limit)
+    print(index.as_json(cfg, hits) if args.json else index.format_hits(cfg, hits, 0 if query.strip() else args.limit))
     return 0 if hits else 1
 
 
@@ -162,10 +163,10 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("backup", help="encrypted snapshot of raw/, notes/ and wiki/, pushed to git (sync does it daily)")
     p.set_defaults(fn=cmd_backup)
     p = sub.add_parser("search", help="search conversations, notes and wiki")
-    p.add_argument("query", nargs="+")
+    p.add_argument("query", nargs="*", help="words; none: list the conversations that pass the filters, latest first")
     p.add_argument("-p", "--project", default="", help="text contained in the project path")
     p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, notes or wiki")
-    p.add_argument("--since", default="", help="YYYY-MM-DD")
+    p.add_argument("--since", default="", help="active on or after YYYY-MM-DD")
     p.add_argument("-n", "--limit", type=int, default=10)
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_search)
