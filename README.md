@@ -108,3 +108,7 @@ There is no command for this, on purpose. By hand, with the session id that
 ```bash
 uv run pytest
 ```
+
+## License
+
+[MIT](LICENSE)
