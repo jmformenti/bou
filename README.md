@@ -61,7 +61,7 @@ with 1.23, on Linux). `bou status` tells you if there are any that cannot be con
 | Command | What it does |
 |---|---|
 | `bou search -p my-app --since 2026-01-31` | no words: list the conversations active since that day |
-| `bou search duplicate detection -p my-app` | search (`"in quotes"` = exact phrase; also `-a`, `--since`, `-n`, `--json`) |
+| `bou search duplicate detection -p my-app` | search (`"in quotes"` = exact phrase; also `-a`, `-o`, `--since`, `-n`, `--json`) |
 | `bou show 4059f0e5` | show a conversation (`--start`, `--lines`) |
 | `bou add "text" -t "title"` | save a note to `notes/inbox/` |
 | `bou status` | counts, last import and errors |
@@ -73,6 +73,11 @@ with 1.23, on Linux). `bou status` tells you if there are any that cannot be con
 
 The id is the last 8 characters of the agent's session id. `-p` matches any part of the
 folder where the session was opened.
+
+`-o` filters by origin: the folder of `raw/<agent>/` that the conversation comes from. It is the name of
+the machine or container, plus the agent's folder if it is not the first one: `my-pc`,
+`my-pc+claude-work`, `docker-web`. `-o claude-work` matches any part of it, but a whole name
+(`-o my-pc`) matches only that origin.
 
 Search matches words, not meaning. It ignores accents and word endings; if nothing comes
 up, try a synonym or another language.

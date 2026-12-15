@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .config import BouError, Config
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 WIKI_SKIP = ("AGENTS.md", "log.md")  # rules and log: nothing to search for
 CHUNK = 1500  # approximate characters per chunk
 PARTIAL_PENALTY = 0.75
@@ -19,7 +19,7 @@ WIKI_BOOST = 1.5  # a summary should come before the conversations it sums up
 LONG_WORD = 8
 SCHEMA = """
 CREATE TABLE docs(id INTEGER PRIMARY KEY, file TEXT UNIQUE, sig TEXT, ref TEXT, title TEXT,
-                  agent TEXT, date TEXT, updated TEXT, project TEXT, partial INTEGER);
+                  agent TEXT, date TEXT, updated TEXT, project TEXT, partial INTEGER, origin TEXT);
 CREATE TABLE chunks(id INTEGER PRIMARY KEY, doc INTEGER, line INTEGER);
 CREATE INDEX chunks_doc ON chunks(doc);
 CREATE VIRTUAL TABLE fts USING fts5(title, project, body, tokenize='unicode61 remove_diacritics 2');
@@ -45,6 +45,7 @@ class Hit:
     line: int
     snippet: str
     file: str
+    origin: str = ""
 
 
 def _connect(path: Path) -> sqlite3.Connection:
@@ -136,10 +137,10 @@ def update(cfg: Config) -> int:
                 # wiki/<project>/page.md
                 project = name.split("/")[1] if own == "wiki" and name.count("/") > 1 else meta.get("project", "")
                 doc = db.execute(
-                    "INSERT INTO docs(file, sig, ref, title, agent, date, updated, project, partial) VALUES (?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO docs(file, sig, ref, title, agent, date, updated, project, partial, origin) VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (name, sig, ref, title, own or meta.get("agent", ""), date,
                      meta.get("updated") or date,
-                     project, meta.get("partial") == "true"),
+                     project, meta.get("partial") == "true", meta.get("origin", "")),
                 ).lastrowid
                 for line, body in chunks(text, skip):
                     cid = db.execute("INSERT INTO chunks(doc, line) VALUES (?,?)", (doc, line)).lastrowid
@@ -190,10 +191,11 @@ def _open(cfg: Config) -> sqlite3.Connection:
 
 
 def _hit(r: sqlite3.Row, line: int, snippet: str) -> Hit:
-    return Hit(r["ref"], r["title"], r["agent"], r["date"], r["updated"], r["project"], bool(r["partial"]), line, snippet, r["file"])
+    return Hit(r["ref"], r["title"], r["agent"], r["date"], r["updated"], r["project"], bool(r["partial"]), line, snippet, r["file"], r["origin"])
 
 
-def search(cfg: Config, query: str, project: str = "", agent: str = "", since: str = "", limit: int = 10) -> list[Hit]:
+def search(cfg: Config, query: str, project: str = "", agent: str = "", since: str = "", limit: int = 10,
+           origin: str = "") -> list[Hit]:
     """Best matches first. Without a query, every conversation and note that passes the filters, latest first."""
     listing = not query.strip()
     phrases, terms = parse_query(query)
@@ -209,6 +211,11 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
     if agent:
         where.append("instr(d.agent, lower(?)) > 0")
         args.append(agent)
+    if origin:
+        # A whole name means only that one: "pc" is also the beginning of "pc+claude-work"
+        where.append("CASE WHEN EXISTS (SELECT 1 FROM docs WHERE lower(origin) = lower(?)) THEN lower(d.origin) = lower(?)"
+                     " ELSE instr(lower(d.origin), lower(?)) > 0 END")
+        args += [origin] * 3
     if since:
         where.append("d.updated >= ?")  # also the ones that started earlier and went on
         args.append(since)
@@ -278,15 +285,21 @@ def stale_warning(cfg: Config) -> str:
     return ""
 
 
+def _origin(cfg: Config, origin: str) -> str:
+    """What is worth showing: nothing for the main folder of this machine."""
+    return "" if origin == cfg.machine else origin.removeprefix(f"{cfg.machine}+")
+
+
 def format_hits(cfg: Config, hits: list[Hit], listing_limit: int = 0) -> str:
     out = [w] if (w := stale_warning(cfg)) else []
     if not hits:
         out.append("No results.")
     for h in hits:
         extra = " · prompts only" if h.partial else ""
+        agent = h.agent + (f" ({o})" if (o := _origin(cfg, h.origin)) else "")
         days = h.date[:10] + (f" → {h.updated[:10]}" if h.updated[:10] > h.date[:10] else "")
         where = f" · line {h.line}\n  {h.snippet}" if h.snippet else ""
-        out.append(f"[{h.id}] {h.title}\n  {days} · {h.agent} · {h.project or h.file}{extra}{where}")
+        out.append(f"[{h.id}] {h.title}\n  {days} · {agent} · {h.project or h.file}{extra}{where}")
     if listing_limit and len(hits) >= listing_limit:
         out.append(f"[first {listing_limit} only: there may be more; raise limit]")
     return "\n\n".join(out)

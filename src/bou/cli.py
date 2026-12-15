@@ -107,7 +107,7 @@ def cmd_backup(args) -> int:
 def cmd_search(args) -> int:
     cfg = config.load()
     query = " ".join(args.query)
-    hits = index.search(cfg, query, args.project, args.agent, args.since, args.limit)
+    hits = index.search(cfg, query, args.project, args.agent, args.since, args.limit, args.origin)
     print(index.as_json(cfg, hits) if args.json else index.format_hits(cfg, hits, 0 if query.strip() else args.limit))
     return 0 if hits else 1
 
@@ -195,6 +195,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("query", nargs="*", help="words; none: list the conversations that pass the filters, latest first")
     p.add_argument("-p", "--project", default="", help="text contained in the project path, or a name from [projects]")
     p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, copilot, opencode, notes or wiki")
+    p.add_argument("-o", "--origin", default="", help="where it was copied from: a whole origin, or text contained in it, e.g. claude-work")
     p.add_argument("--since", default="", help="active on or after YYYY-MM-DD")
     p.add_argument("-n", "--limit", type=int, default=10)
     p.add_argument("--json", action="store_true")

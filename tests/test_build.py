@@ -238,6 +238,24 @@ def test_search(cfg):
         index.show(cfg, "../../etc/passwd")
 
 
+def test_origin(cfg):
+    cfg.machine = "pc"
+    other = "22222222-2222-3333-4444-5555ccccdddd"
+    jl(cfg.raw / f"claude-code/pc+claude-work/projects/p/{other}.jsonl", claude_rows())
+    build.run(cfg)
+    index.update(cfg)
+    assert 'origin: "pc+claude-work"' in one(cfg, "claude-code/*ccccdddd.md")[1]
+    assert 'origin: "pc"' in one(cfg, "claude-code/*99999999.md")[1]  # from history.jsonl
+    for query in ("autenticacio", ""):
+        ids = lambda o: {h.id for h in index.search(cfg, query, agent="claude", origin=o)} - {"99999999"}
+        assert ids("") == {"aaaabbbb", "ccccdddd"}
+        assert ids("Claude-Work") == {"ccccdddd"}
+        assert ids("pc") == {"aaaabbbb"}  # a whole name: not the ones that only begin like it
+        assert ids("nowhere") == set()
+    shown = lambda o: index.format_hits(cfg, index.search(cfg, "autenticacio", origin=o))
+    assert "claude-code (claude-work) ·" in shown("claude-work") and "claude-code ·" in shown("pc")
+
+
 def test_project_aliases(cfg):
     for ref, path, title in (("aaaa1111", "/p/old-name", "One"), ("bbbb2222", "/p/api/web", "Two"), ("cccc3333", "/p/infra", "Errors in API"),
                              ("dddd4444", "/p/x", "Rapid fixes"), ("eeee5555", "/p/old-name-2", "Five")):

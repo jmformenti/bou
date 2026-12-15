@@ -103,7 +103,8 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
 
     new, count, errors = {}, Counter(), []
 
-    def emit(agent: str, conv: Conversation) -> str | None:
+    def emit(agent: str, conv: Conversation, origin: str) -> str | None:
+        conv.origin = origin
         if any(fnmatchcase(conv.path, pattern) for pattern in cfg.exclude.get(agent, ())):
             count["excluded"] += 1
             return None
@@ -122,7 +123,7 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
             new[key] = prev
             continue
         try:
-            new[key] = {"sig": sig, "file": emit(key.split("/")[0], parse())}
+            new[key] = {"sig": sig, "file": emit(key.split("/")[0], parse(), path.relative_to(cfg.raw).parts[1])}
         except Exception as e:  # one odd file must not stop the rest
             errors.append(f"{path}: {type(e).__name__}: {e}")
             if prev:
@@ -134,7 +135,7 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
             continue
         for conv in claude.parse_history(root, known):
             try:
-                new[f"history/{conv.session_id}"] = {"sig": "", "file": emit(claude.AGENT, conv)}
+                new[f"history/{conv.session_id}"] = {"sig": "", "file": emit(claude.AGENT, conv, root.name)}
             except Exception as e:
                 errors.append(f"history {conv.session_id}: {type(e).__name__}: {e}")
 
