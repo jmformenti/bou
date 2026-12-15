@@ -19,6 +19,7 @@
 `raw/` (originals) → `text/` (Markdown) → `index.db` (SQLite FTS5). `wiki/` holds optional summaries
 written by agents (searchable, in git, backed up). `notes/` is the other
 source of truth. The CLI and the MCP server share the same search (`index.py`).
+`skills/bou/` is for agents without MCP: keep it in step with `INSTRUCTIONS` in `mcp_server.py` and the CLI.
 
 - **Sources**: `raw/<agent>/<origin>/.source` notes which folder it is a copy of. `bou` writes it, and it
   decides where that folder is copied next time, whatever the order in `[folders]`.

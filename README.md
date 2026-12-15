@@ -37,6 +37,18 @@ command `~/.local/bin/bou` and argument `mcp`. For example:
 | Codex | `codex mcp add bou -- ~/.local/bin/bou mcp` |
 | Others | in their MCP settings: `{"mcpServers": {"bou": {"command": "/home/you/.local/bin/bou", "args": ["mcp"]}}}` |
 
+If an agent does not have MCP, use the skill in `skills/bou/` instead: it teaches the agent to search
+with the `bou` command, so it needs permission to run `bou search` and `bou show` in the terminal.
+Link it from the agent's skills folder:
+
+| Agent | How |
+|---|---|
+| Antigravity | `mkdir -p ~/.gemini/config/skills && ln -s "$PWD/skills/bou" ~/.gemini/config/skills/bou` |
+| Claude Code | `mkdir -p ~/.claude/skills && ln -s "$PWD/skills/bou" ~/.claude/skills/bou` |
+| Others | any agent that reads `SKILL.md` files: in its own skills folder |
+
+Use one or the other, not both: they do the same.
+
 Keep it up to date with cron:
 
 ```
