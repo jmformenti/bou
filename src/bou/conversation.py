@@ -23,7 +23,7 @@ class Conversation:
     agent: str
     session_id: str
     path: str = ""
-    origin: str = ""  # folder in raw/: the machine or container, plus the agent folder if it has several
+    source: str = ""  # the agent's folder it was copied from
     title: str = ""
     first_title: str = ""  # names the file: stays fixed even if the title changes
     models: set[str] = field(default_factory=set)
@@ -121,7 +121,7 @@ def render(c: Conversation) -> tuple[str, str] | None:
         "---",
         f"title: {yaml_str(title)}",
         f"agent: {c.agent}",
-        f"origin: {yaml_str(c.origin)}",
+        f"source: {yaml_str(c.source)}",
         f"session_id: {yaml_str(c.session_id)}",
         f"date: {c.date:%Y-%m-%dT%H:%M:%S}",
         f"updated: {c.updated:%Y-%m-%dT%H:%M:%S}",

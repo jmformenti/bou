@@ -119,3 +119,23 @@ def test_unmounted_home_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setenv("BOU_HOME", str(tmp_path / "absent"))
     with pytest.raises(config.BouError):
         config.load()
+
+
+def test_each_folder_keeps_its_place(tmp_path):
+    a, b, c, b2 = (tmp_path / d for d in (".claude", ".claude-work", ".new", "x/.claude-work"))
+    for d in (a, b, c, b2):
+        (d / "projects/p").mkdir(parents=True)
+        (d / "projects/p/s.jsonl").write_text(str(d))
+    absent = {x: [tmp_path / "absent"] for x in config.AGENTS}
+
+    def places(*folders):
+        cfg = config.Config(tmp_path, absent | {"claude-code": list(folders)}, machine="pc")
+        assert importer.run(cfg, containers=False)[1] == []
+        return {d.name: importer.source(d) for d in (cfg.raw / "claude-code").iterdir()}
+
+    (tmp_path / "raw/claude-code/pc").mkdir(parents=True)  # copied before sources were noted
+    first = places(a, b)
+    assert first == {"pc": config.tilde(a), "pc+claude-work": config.tilde(b)}
+    assert places(b, a) == first
+    assert places(c, b2, a, b) == first | {"pc+new": config.tilde(c), "pc+claude-work-2": config.tilde(b2)}
+    assert not (tmp_path / "raw/.versions").exists()

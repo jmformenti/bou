@@ -36,7 +36,7 @@ server = MCPServer("bou", instructions=_instructions())
 
 
 @server.tool()
-def search(query: str = "", project: str = "", agent: str = "", since: str = "", limit: int = 8, origin: str = "") -> str:
+def search(query: str = "", project: str = "", agent: str = "", since: str = "", limit: int = 8, source: str = "") -> str:
     """Search the user's past conversations, notes and wiki.
 
     query: keywords; "in quotes" for an exact phrase. Empty: list every conversation that passes the filters, latest first.
@@ -44,13 +44,12 @@ def search(query: str = "", project: str = "", agent: str = "", since: str = "",
     agent: claude-code, codex, antigravity, copilot, opencode, notes or wiki. Empty: all.
     since: only conversations active on or after this day, YYYY-MM-DD.
     limit: 30 at most; 200 when listing.
-    origin: where it was copied from, shown in brackets after the agent: a container, another machine or a second folder
-        of the same agent (e.g. "claude-work"). Empty: all.
+    source: the agent's folder it was copied from, as shown in brackets after the agent (e.g. "~/.claude"). Empty: all.
     """
     cfg = config.load()
     listing = not query.strip()
     limit = max(1, min(limit, 200 if listing else 30))
-    return index.format_hits(cfg, index.search(cfg, query, project, agent, since, limit, origin), limit if listing else 0)
+    return index.format_hits(cfg, index.search(cfg, query, project, agent, since, limit, source), limit if listing else 0)
 
 
 @server.tool()

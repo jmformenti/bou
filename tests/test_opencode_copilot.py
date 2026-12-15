@@ -192,7 +192,7 @@ def test_run_imports_both(oc):
     empty = [oc / "absent"]
     cfg = Config(oc, {a: empty for a in config.AGENTS} | {"copilot": [oc / "cp"], "opencode": [oc / "oc"]}, machine="pc")
     results, errors = importer.run(cfg, containers=False)
-    assert errors == [] and results["copilot · pc"] == {"new": 2} and results["opencode · pc"] == {"new": 3}
+    assert errors == [] and results[f"copilot · {config.tilde(oc / 'cp')}"] == {"new": 2} and results[f"opencode · {config.tilde(oc / 'oc')}"] == {"new": 3}
     assert not list(cfg.raw.rglob("config.json"))
     (oc / "oc/opencode.db").write_text("not a database, whatever it says")
     assert "opencode.db" in importer.run(cfg, containers=False)[1][0]

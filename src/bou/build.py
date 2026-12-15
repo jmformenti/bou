@@ -12,6 +12,7 @@ from typing import Callable, Iterator
 from .agents import antigravity, claude, codex, copilot, opencode
 from .config import Config
 from .conversation import Conversation, render
+from .importer import source
 
 Source = tuple[str, Path, str, Callable[[], Conversation]]  # key, file, signature, converter
 
@@ -103,8 +104,8 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
 
     new, count, errors = {}, Counter(), []
 
-    def emit(agent: str, conv: Conversation, origin: str) -> str | None:
-        conv.origin = origin
+    def emit(agent: str, conv: Conversation, src: str) -> str | None:
+        conv.source = src
         if any(fnmatchcase(conv.path, pattern) for pattern in cfg.exclude.get(agent, ())):
             count["excluded"] += 1
             return None
@@ -118,12 +119,14 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
         return f"{agent}/{doc[0]}"
 
     for key, path, sig, parse in best.values():
+        src = source(cfg.raw / Path(*path.relative_to(cfg.raw).parts[:2]))
+        sig += f";{src}"
         prev = old.get(key)
         if prev and prev["sig"] == sig and (prev["file"] is None or (cfg.text / prev["file"]).exists()):
             new[key] = prev
             continue
         try:
-            new[key] = {"sig": sig, "file": emit(key.split("/")[0], parse(), path.relative_to(cfg.raw).parts[1])}
+            new[key] = {"sig": sig, "file": emit(key.split("/")[0], parse(), src)}
         except Exception as e:  # one odd file must not stop the rest
             errors.append(f"{path}: {type(e).__name__}: {e}")
             if prev:
@@ -135,7 +138,7 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
             continue
         for conv in claude.parse_history(root, known):
             try:
-                new[f"history/{conv.session_id}"] = {"sig": "", "file": emit(claude.AGENT, conv, root.name)}
+                new[f"history/{conv.session_id}"] = {"sig": "", "file": emit(claude.AGENT, conv, source(root))}
             except Exception as e:
                 errors.append(f"history {conv.session_id}: {type(e).__name__}: {e}")
 

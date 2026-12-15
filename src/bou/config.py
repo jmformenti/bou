@@ -38,6 +38,12 @@ AGENTS = {
 }
 
 
+def tilde(path: str | Path) -> str:
+    """An absolute path, with the home folder as ~: how sources are saved, shown and searched."""
+    path = Path(os.path.abspath(Path(path).expanduser()))
+    return f"~/{path.relative_to(Path.home())}" if path.is_relative_to(Path.home()) else str(path)
+
+
 def config_file() -> Path:
     base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
     return Path(base) / "bou" / "config.toml"

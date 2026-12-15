@@ -17,9 +17,10 @@ from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from .agents import antigravity, opencode
-from .config import AGENTS, Config
+from .config import AGENTS, Config, tilde
 
 VERSIONS = ".versions"
+SOURCE = ".source"  # in raw/<agent>/<origin>/: the folder it is a copy of
 # Formats that change entirely as they grow: the old file is never a prefix of the new one.
 OPAQUE = {".pb", ".gz", ".db", ".db-wal", ".db-shm"}
 
@@ -73,6 +74,30 @@ def store(raw: Path, dst: Path, src: BinaryIO, mtime_ns: int, keep_old: bool = F
         return result
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def source(origin: Path) -> str:
+    """The folder that raw/<agent>/<origin> is a copy of; the name of the copy if it was made before we noted it."""
+    f = origin / SOURCE
+    return f.read_text(encoding="utf-8").strip() if f.exists() else origin.name
+
+
+def _note_source(origin: Path, text: str) -> None:
+    if not (origin / SOURCE).exists():
+        origin.mkdir(parents=True, exist_ok=True)
+        (origin / SOURCE).write_text(text + "\n", encoding="utf-8")
+
+
+def _origin(agent: Path, machine: str, src: Path, first: bool) -> Path:
+    """Where to copy src: always the same place, even if the order of the folders changes in the settings."""
+    ours = [d for d in sorted(agent.glob("*")) if d.name == machine or d.name.startswith(f"{machine}+")]
+    for d in ours:
+        if (d / SOURCE).exists() and source(d) == tilde(src):
+            return d
+    taken = {d.name for d in ours if (d / SOURCE).exists()}
+    base = f"{machine}+{src.name.lstrip('.')}"
+    names = [*([machine] if first else []), base, *(f"{base}-{n}" for n in range(2, len(taken) + 3))]
+    return agent / next(n for n in names if n not in taken)
 
 
 def import_folder(raw: Path, src: Path, dst: Path, paths: tuple[str, ...], skip: tuple[str, ...] = ()) -> tuple[Counter, list[str]]:
@@ -193,6 +218,7 @@ def import_containers(cfg: Config, state: dict) -> tuple[dict[str, Counter], lis
                         for p in agent.paths:
                             c = _copy_out(cfg.raw, cid, f"{home}/{d}/{p}", cfg.raw / agent.name / origin, agent.skip)
                             if c:
+                                _note_source(cfg.raw / agent.name / origin, f"docker-{name}:~/{d}")
                                 results.setdefault(f"{agent.name} · {origin}", Counter()).update(c)
             if not running:
                 seen[cid] = finished
@@ -208,15 +234,16 @@ def run(cfg: Config, containers: bool = True) -> tuple[dict[str, Counter], list[
         for i, src in enumerate(cfg.agent_dirs(agent.name)):
             if not src.is_dir():
                 continue
-            origin = cfg.machine + (f"+{src.name.lstrip('.')}" if i else "")
+            target = _origin(cfg.raw / agent.name, cfg.machine, src, first=not i)
+            _note_source(target, tilde(src))
             if agent.name == opencode.AGENT:
                 try:
-                    c, e = opencode.export(cfg.raw, src, cfg.raw / agent.name / origin / "export", store), []
+                    c, e = opencode.export(cfg.raw, src, target / "export", store), []
                 except (OSError, ValueError, sqlite3.Error) as x:
                     c, e = Counter(), [f"{src / opencode.DB}: {x}"]
             else:
-                c, e = import_folder(cfg.raw, src, cfg.raw / agent.name / origin, agent.paths, agent.skip)
-            results.setdefault(f"{agent.name} · {origin}", Counter()).update(c)
+                c, e = import_folder(cfg.raw, src, target, agent.paths, agent.skip)
+            results.setdefault(f"{agent.name} · {tilde(src)}", Counter()).update(c)
             errors += e
     state = cfg.load_state()
     if containers:
