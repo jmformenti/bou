@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import tarfile
 import tempfile
@@ -15,12 +16,12 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
-from .agents import antigravity
+from .agents import antigravity, opencode
 from .config import AGENTS, Config
 
 VERSIONS = ".versions"
 # Formats that change entirely as they grow: the old file is never a prefix of the new one.
-OPAQUE = {".pb", ".gz"}
+OPAQUE = {".pb", ".gz", ".db", ".db-wal", ".db-shm"}
 
 
 def _is_prefix(old: Path, new: Path) -> bool:
@@ -50,7 +51,7 @@ def unchanged(dst: Path, size: int, mtime_ns: int) -> bool:
     return st.st_size == size and st.st_mtime_ns == mtime_ns
 
 
-def store(raw: Path, dst: Path, src: BinaryIO, mtime_ns: int) -> str:
+def store(raw: Path, dst: Path, src: BinaryIO, mtime_ns: int, keep_old: bool = False) -> str:
     """Store src at dst atomically. Returns 'new', 'updated' or 'versioned'."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=dst.parent, prefix=".bou-")
@@ -63,7 +64,7 @@ def store(raw: Path, dst: Path, src: BinaryIO, mtime_ns: int) -> str:
         result = "new"
         if dst.exists():
             grew = tmp.stat().st_size >= dst.stat().st_size
-            if grew and (dst.suffix in OPAQUE or _is_prefix(dst, tmp)):
+            if grew and not keep_old and (dst.suffix in OPAQUE or _is_prefix(dst, tmp)):
                 result = "updated"
             else:
                 _keep_version(raw, dst)
@@ -122,7 +123,7 @@ def import_tar(raw: Path, stream: BinaryIO, dst: Path, skip: tuple[str, ...] = (
 
 # --- Containers -------------------------------------------------------------
 
-_TOPS = sorted({d.split("/")[0] for a in AGENTS.values() for d in a.dirs})
+_TOPS = sorted({d.split("/")[0] for a in AGENTS.values() if a.paths for d in a.dirs})
 _HOME_RE = re.compile(r"^(/root|/home/[^/]+)/(" + "|".join(map(re.escape, _TOPS)) + r")(/|$)")
 
 
@@ -208,7 +209,13 @@ def run(cfg: Config, containers: bool = True) -> tuple[dict[str, Counter], list[
             if not src.is_dir():
                 continue
             origin = cfg.machine + (f"+{src.name.lstrip('.')}" if i else "")
-            c, e = import_folder(cfg.raw, src, cfg.raw / agent.name / origin, agent.paths, agent.skip)
+            if agent.name == opencode.AGENT:
+                try:
+                    c, e = opencode.export(cfg.raw, src, cfg.raw / agent.name / origin / "export", store), []
+                except (OSError, ValueError, sqlite3.Error) as x:
+                    c, e = Counter(), [f"{src / opencode.DB}: {x}"]
+            else:
+                c, e = import_folder(cfg.raw, src, cfg.raw / agent.name / origin, agent.paths, agent.skip)
             results.setdefault(f"{agent.name} · {origin}", Counter()).update(c)
             errors += e
     state = cfg.load_state()

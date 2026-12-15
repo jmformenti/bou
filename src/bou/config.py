@@ -19,7 +19,8 @@ class AgentSpec:
     skip: tuple[str, ...] = ()  # file suffixes to leave out
 
 
-_ANTIGRAVITY = ("conversations", "implicit", "brain", "annotations", "knowledge")  # not browser_recordings: gigabytes of frames
+_ANTIGRAVITY = ("conversations", "implicit", "brain", "annotations", "knowledge",
+                "conversation_summaries.db", "conversation_summaries.db-wal")  # not browser_recordings: gigabytes of frames
 AGENTS = {
     a.name: a
     for a in (
@@ -31,6 +32,8 @@ AGENTS = {
             _ANTIGRAVITY,
             (".png", ".webp"),  # browser screenshots
         ),
+        AgentSpec("copilot", (".copilot",), ("session-state",), (".lock",)),
+        AgentSpec("opencode", (".local/share/opencode",), ()),  # a database: see agents/opencode.py
     )
 }
 
@@ -53,6 +56,7 @@ class Config:
     folders: dict[str, list[Path]] = field(default_factory=dict)  # overrides of the default folders
     machine: str = field(default_factory=socket.gethostname)
     backup: Backup | None = None
+    exclude: dict[str, list[str]] = field(default_factory=dict)  # agent -> folders left out of text/
     projects: dict[str, list[str]] = field(default_factory=dict)  # name -> other folder names it goes by
     wiki_code: dict[str, Path] = field(default_factory=dict)  # project -> its git repository
     wiki_model: str = ""  # empty: Claude Code's default
@@ -93,6 +97,11 @@ def load() -> Config:
     folders = {a: [Path(p).expanduser() for p in ps] for a, ps in data.get("folders", {}).items()}
     if unknown := set(folders) - set(AGENTS):
         raise BouError(f"Unknown agents in {config_file()}: {', '.join(sorted(unknown))}")
+    exclude = data.get("exclude", {})
+    if unknown := set(exclude) - set(AGENTS):
+        raise BouError(f"Unknown agents in [exclude], {config_file()}: {', '.join(sorted(unknown))}")
+    if not all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in exclude.values()):
+        raise BouError(f'[exclude] needs lists in {config_file()}, e.g. copilot = ["*/eval/*"]')
     backup = None
     # BOU_HOME points to some other data: never mix it into the configured backup
     if (b := data.get("backup")) and "BOU_HOME" not in os.environ:
@@ -106,5 +115,5 @@ def load() -> Config:
     projects = {name.lower(): [x.lower() for x in v] for name, v in projects.items()}
     wiki = data.get("wiki", {})
     code = {name: Path(p).expanduser() for name, p in wiki.get("code", {}).items()}
-    return Config(home, folders, backup=backup, projects=projects, wiki_code=code, wiki_model=wiki.get("model", ""),
+    return Config(home, folders, backup=backup, exclude=exclude, projects=projects, wiki_code=code, wiki_model=wiki.get("model", ""),
                   wiki_max_usd=wiki.get("max_usd", 5))

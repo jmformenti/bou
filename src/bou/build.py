@@ -5,21 +5,25 @@ import os
 import shutil
 from collections import Counter
 from datetime import datetime
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Callable, Iterator
 
-from .agents import antigravity, claude, codex
+from .agents import antigravity, claude, codex, copilot, opencode
 from .config import Config
 from .conversation import Conversation, render
 
 Source = tuple[str, Path, str, Callable[[], Conversation]]  # key, file, signature, converter
 
 
-def _code_version() -> str:
+def _version(cfg: Config) -> str:
+    """Changes when every conversation has to be converted again."""
     here = Path(__file__).parent
     h = hashlib.sha256()
     for f in sorted([here / "conversation.py", here / "secrets.py", *(here / "agents").glob("*.py")]):
         h.update(f.read_bytes())
+    if cfg.exclude:
+        h.update(json.dumps(cfg.exclude, sort_keys=True).encode())
     return h.hexdigest()[:16]
 
 
@@ -40,15 +44,34 @@ def sources(raw: Path) -> Iterator[Source]:
         for f in sorted([*root.glob("sessions/**/rollout-*.jsonl"), *root.glob("archived_sessions/**/rollout-*.jsonl")]):
             yield f"{codex.AGENT}/{f.stem[-36:]}", f, _sig(f, root / "session_index.jsonl"), lambda f=f, n=names: codex.parse(f, n)
     for root in _origins(raw, antigravity.AGENT):
+        newer = {cid for cid, _ in antigravity.transcripts(root)}
         for f in sorted(root.glob("export/*.json.gz")):
+            if f.name.split(".")[0] in newer:
+                continue
             yield f"{antigravity.AGENT}/{f.name.split('.')[0]}", f, _sig(f, *antigravity.documents(f)), lambda f=f: antigravity.parse(f)
+        info = antigravity.summaries(root)
+        for cid, f in antigravity.transcripts(root):
+            s = info.get(cid, antigravity.Summary())
+            yield (f"{antigravity.AGENT}/{cid}", f, f"{_sig(f, *antigravity.transcript_documents(f))};{s.title};{s.path};{s.parent}",
+                   lambda f=f, s=s: antigravity.parse_transcript(f, s))
+    for root in _origins(raw, copilot.AGENT):
+        for f in sorted(root.glob("session-state/*/events.jsonl")):
+            yield f"{copilot.AGENT}/{f.parent.name}", f, _sig(f, f.with_name("workspace.yaml")), lambda f=f: copilot.parse(f)
+    for root in _origins(raw, opencode.AGENT):
+        for f in sorted(root.glob("export/*.json.gz")):
+            yield f"{opencode.AGENT}/{f.name.split('.')[0]}", f, _sig(f), lambda f=f: opencode.parse(f)
 
 
 def unreadable(raw: Path) -> Counter:
     """Conversations copied to raw/ in a format we cannot convert, by agent: they cannot be searched."""
+    antigravity_files = set()
+    for root in _origins(raw, antigravity.AGENT):
+        readable, info = {cid for cid, _ in antigravity.transcripts(root)}, antigravity.summaries(root)
+        antigravity_files |= {f for f in root.glob("conversations/*")
+                              if f.suffix not in (".pb", ".db-wal", ".db-shm") and f.stem not in readable
+                              and info.get(f.stem, antigravity.Summary()).steps != 0}  # 0: opened and never used
     found = {
-        antigravity.AGENT: {f for f in (raw / antigravity.AGENT).glob("*/conversations/*")
-                            if f.suffix not in (".pb", ".db-wal", ".db-shm")},
+        antigravity.AGENT: antigravity_files,
         codex.AGENT: {f for f in (raw / codex.AGENT).glob("*/*sessions/**/rollout-*.jsonl.zst")
                       if not f.with_suffix("").exists()},
     }
@@ -63,7 +86,7 @@ def _write(path: Path, text: str) -> None:
 
 
 def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
-    manifest_file, version = cfg.text / ".manifest.json", _code_version()
+    manifest_file, version = cfg.text / ".manifest.json", _version(cfg)
     old: dict = {}
     if rebuild:
         shutil.rmtree(cfg.text, ignore_errors=True)
@@ -81,6 +104,9 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
     new, count, errors = {}, Counter(), []
 
     def emit(agent: str, conv: Conversation) -> str | None:
+        if any(fnmatchcase(conv.path, pattern) for pattern in cfg.exclude.get(agent, ())):
+            count["excluded"] += 1
+            return None
         doc = render(conv)
         if doc is None:
             return None

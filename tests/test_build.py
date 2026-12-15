@@ -3,7 +3,9 @@ import asyncio
 import gzip
 import json
 import os
+import sqlite3
 import sys
+from contextlib import closing
 from datetime import datetime, timedelta
 
 import pytest
@@ -126,6 +128,53 @@ def test_antigravity(tmp_path):
     assert name == "2026-03-01-títol-c-1.md"
     assert "## 📄 implementation_plan.md\n\n### Pla\n```\n# comentari" in md
     assert "bones" in c.messages[1].parts and "ha petat" in c.messages[1].parts[-1]
+
+
+def antigravity_cli(root, cid, rows, title="", parent="", steps=5):
+    log = root / f"brain/{cid}/.system_generated/logs/transcript_full.jsonl"
+    jl(log, [{"created_at": T, "status": "DONE", **r} for r in rows])
+    (root / "conversations").mkdir(exist_ok=True)
+    (root / f"conversations/{cid}.db").touch()
+    with closing(sqlite3.connect(root / "conversation_summaries.db")) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS conversation_summaries"
+                   " (conversation_id, title, workspace_uris, parent_conversation_id, step_count)")
+        db.execute("INSERT INTO conversation_summaries VALUES (?, ?, ?, ?, ?)", (cid, title, '["file:///p/a%20b"]', parent, steps))
+
+
+def test_antigravity_transcript(cfg):
+    root = cfg.raw / "antigravity/pc+antigravity-cli"
+    root.mkdir(parents=True)
+    ask = {"type": "USER_INPUT", "content": "<USER_REQUEST>\nhola\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nocult\n</ADDITIONAL_METADATA>"}
+    out = "Created At: x\nCompleted At: y\n"
+    antigravity_cli(root, "cli-00000001", [
+        ask, {"type": "SYSTEM_MESSAGE", "content": "ocult"}, {"type": "ERROR_MESSAGE", "status": "ERROR", "error": "ocult"},
+        {"type": "PLANNER_RESPONSE", "model": "g-1", "thinking": "ocult", "content": "bones",
+         "tool_calls": [{"name": "run_command", "args": {"CommandLine": "make", "Cwd": "/p"}}]},
+        {"type": "GENERIC", "content": out + "Command exited with code 0.\nocult"},
+        {"type": "GENERIC", "content": out + "Command exited with code 2.\nha petat"},
+        {"type": "GENERIC", "status": "ERROR", "error": "sense permís"},
+    ], title="Salutació")
+    antigravity_cli(root, "cli-00000002", [ask], parent="cli-00000001")
+    antigravity_cli(root, "cli-00000003", [{"type": "SYSTEM_MESSAGE", "content": "encàrrec"}])
+    assert build.run(cfg)[1] == []
+    _, md = one(cfg, "antigravity/*.md")  # the other two are subagents
+    assert "# Salutació" in md and 'project: "/p/a b"' in md and "g-1" in md
+    assert "hola" in md and "bones" in md and "🔧 run_command: make" in md
+    assert "ha petat" in md and "sense permís" in md and "ocult" not in md and "Created At" not in md
+    assert not list(root.glob("*-shm")) and build.unreadable(cfg.raw) == {}
+
+
+def test_antigravity_transcript_or_export(cfg):
+    root = cfg.raw / "antigravity/pc"
+    (root / "export").mkdir(parents=True)
+    antigravity_cli(root, "c-1", [{"type": "USER_INPUT", "content": "nou"}])
+    (root / "export/c-1.json.gz").write_bytes(gzip.compress(json.dumps({"cascadeId": "c-1", "metadata": {}, "steps": [
+        {"type": "CORTEX_STEP_TYPE_USER_INPUT", "metadata": {"createdAt": T}, "userInput": {"userResponse": "vell" * 999}}]}).encode()))
+    build.run(cfg)
+    assert "nou" in one(cfg, "antigravity/*.md")[1]  # it went on in the new format
+    (root / "conversations/c-1.db").unlink()
+    build.run(cfg)
+    assert "vell" in one(cfg, "antigravity/*.md")[1]
 
 
 def test_duplicate_session_keeps_most_complete(cfg):

@@ -194,7 +194,7 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("search", help="search conversations, notes and wiki")
     p.add_argument("query", nargs="*", help="words; none: list the conversations that pass the filters, latest first")
     p.add_argument("-p", "--project", default="", help="text contained in the project path, or a name from [projects]")
-    p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, notes or wiki")
+    p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, copilot, opencode, notes or wiki")
     p.add_argument("--since", default="", help="active on or after YYYY-MM-DD")
     p.add_argument("-n", "--limit", type=int, default=10)
     p.add_argument("--json", action="store_true")

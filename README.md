@@ -5,19 +5,19 @@ Permanent, local, plain-text memory of your conversations with coding agents.
 Agents forget, and some delete their own history after a few weeks. `bou` copies the originals, converts them to Markdown and
 makes them searchable, from the terminal and from the agents themselves over MCP.
 
-- **Sources:** Claude Code, Codex and Antigravity, on the host and inside Docker
-  containers (even stopped ones).
+- **Sources:** Claude Code, Codex, Antigravity, GitHub Copilot (CLI and SDK) and OpenCode, on the host
+  and inside Docker containers (even stopped ones; not OpenCode).
 - **Nothing leaves your machine:** no server, no embeddings, no external service.
 - **Any agent can use it:** through a standard MCP server or the command line.
 - **Plain files:** Markdown you can open with any editor. The index is disposable.
 
 ## Requirements
 
-- Linux, Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+- Linux or macOS, Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 - Docker, only to import from containers.
 - [restic](https://restic.net) 0.14+, only for the optional encrypted backup.
 - Claude Code, only for the optional wiki: `bou wiki` uses it to write the pages.
-- `bwrap` (bubblewrap) and the Antigravity app, only to convert its conversations.
+- Linux, `bwrap` (bubblewrap) and the Antigravity app, only to convert its old `.pb` conversations.
 
 ## Install
 
@@ -50,11 +50,11 @@ Keep it up to date with cron:
 |---|---|---|
 | Claude Code | 30 days by default (no limit for sessions from Claude Desktop, since 2.1.248) | set, for example, `"cleanupPeriodDays": 365` in `~/.claude/settings.json` |
 | Codex | until you delete them | nothing |
-| Antigravity | all of them since the app 2.35 and the CLI 1.5.15 (November 2026); before, the 500 most recent | run `bou sync` often; see the limitation below before updating |
+| Antigravity | all of them since the app 2.35 and the CLI 1.5.15 (November 2026); before, the 500 most recent | run `bou sync` often; see the note below |
 
-**Antigravity limitation:** only `.pb` conversations are converted to text (tested with the app
-1.23). The CLI, and probably newer versions of the app, save them as SQLite (`.db`): `bou` copies
-those files to `raw/` but cannot search them yet. `bou status` tells you if there are any.
+**Antigravity:** the CLI and the recent versions of the app save a plain transcript of each
+conversation, which is what `bou` converts. Old `.pb` conversations need the app itself (tested
+with 1.23, on Linux). `bou status` tells you if there are any that cannot be converted.
 
 ## Usage
 
@@ -103,7 +103,10 @@ Settings live in `~/.config/bou/config.toml`:
 home = "~/bou"
 
 [folders]   # optional: replaces an agent's default folders
-codex = ["~/.codex", "~/.codex-work"]   # also: claude-code, antigravity
+codex = ["~/.codex", "~/.codex-work"]   # also: claude-code, antigravity, copilot, opencode
+
+[exclude]   # optional: sessions opened in these folders are copied to raw/, but not converted
+copilot = ["*/eval/*"]                  # for example, automated runs
 
 [projects]  # optional: projects whose folder has, or had, another name
 my-app = ["old-name", "prototype"]

@@ -24,10 +24,16 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
   wrote is mixed with system notices: see `agents/claude.py:clean_user`.
 - **Codex**: the user's text follows `## My request for Codex:`; titles are in
   `session_index.jsonl`.
-- **Antigravity**: the `.pb` files look encrypted, but the app's own language server opens
+- **Copilot**: `session-state/<id>/events.jsonl`. The SDK writes there too, so automated runs mix
+  with real conversations: that is what `[exclude]` is for. It applies in `build.py`, never to `raw/`.
+- **OpenCode**: one SQLite database for everything. Each session is exported, rows untouched, to
+  `raw/opencode/<origin>/export/`. Read `session_message` first and `message`/`part` only if it is
+  empty: after the migration only the new tables grow. Not imported from containers.
+- **Antigravity, `.db`**: protobuf without a schema; read `brain/<id>/.system_generated/logs/
+  transcript_full.jsonl` instead. Titles, folders and parents are in `conversation_summaries.db`.
+- **Antigravity, `.pb`**: the files look encrypted, but the app's own language server opens
   them in `--standalone` mode. We run it with `bwrap`, offline and on a copy, and store the
-  result in `raw/antigravity/<origin>/export/`, the only part of `raw/` that is not
-  verbatim. Each response carries only one slice: page with `stepOffset` and check against
+  result in `raw/antigravity/<origin>/export/` (like OpenCode's `export/`, not verbatim). Each response carries only one slice: page with `stepOffset` and check against
   `numTotalSteps` (`startIndex` is silently ignored).
 - **Containers**: `docker diff` and the mounts tell where to look; `docker cp` reads the
   files without starting the container.
