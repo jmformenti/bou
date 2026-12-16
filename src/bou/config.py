@@ -73,6 +73,7 @@ class Config:
     notes = property(lambda s: s.home / "notes")
     wiki = property(lambda s: s.home / "wiki")
     db = property(lambda s: s.home / "index.db")
+    vectors = property(lambda s: s.home / "vectors.db")
     state_file = property(lambda s: s.home / "state.json")
 
     def agent_dirs(self, agent: str) -> list[Path]:

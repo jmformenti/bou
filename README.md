@@ -7,7 +7,7 @@ makes them searchable, from the terminal and from the agents themselves over MCP
 
 - **Sources:** Claude Code, Codex, Antigravity, GitHub Copilot (CLI and SDK) and OpenCode, on the host
   and inside Docker containers (even stopped ones; not OpenCode).
-- **Nothing leaves your machine:** no server, no embeddings, no external service.
+- **Nothing leaves your machine:** no server and no external service.
 - **Any agent can use it:** through a standard MCP server or the command line.
 - **Plain files:** Markdown you can open with any editor. The index is disposable.
 
@@ -81,6 +81,7 @@ with 1.23, on Linux). `bou status` tells you if there are any that cannot be con
 | `bou wiki update my-app` | update the wiki pages of a project (see below) |
 | `bou wiki tidy my-app` | split, merge and trim its pages, without adding anything |
 | `bou backup` | encrypted snapshot, pushed to git (`sync` does it once a day) |
+| `bou embed` | optional: turn on, and keep up to date, the search by meaning (see below) |
 | `bou build --all` | rebuild all of `text/` from `raw/` |
 
 The id is the last 8 characters of the agent's session id. `-p` matches any part of the
@@ -89,8 +90,8 @@ folder where the session was opened.
 `-s` (`--source`) keeps only what was copied from one of the agent's folders, the one shown in brackets in
 the results: `-s ~/.claude`, `-s ~/.claude-work` or, from a container, `-s docker-web:~/.claude`.
 
-Search matches words, not meaning. It ignores accents and word endings; if nothing comes
-up, try a synonym or another language.
+Search matches words, not meaning, unless you turn on the search by meaning. It ignores accents
+and word endings; if nothing comes up, try a synonym or another language.
 
 Over MCP, agents get `search`, `show` and `remember` (save a note).
 
@@ -103,6 +104,7 @@ Over MCP, agents get `search`, `show` and `remember` (save a note).
   notes/     your own notes, in a local git repository
   wiki/      optional: pages written by an agent that sum up conversations, in the same repository
   index.db   search index (safe to delete; `bou build` recreates it)
+  vectors.db optional: search by meaning (safe to delete; `bou embed` recreates it)
 ```
 
 What gets into `text/`: your messages, the agent's replies, one line per tool call and
@@ -131,6 +133,34 @@ my-app = ["old-name", "prototype"]
 For the projects listed in `[projects]`, `-p my-app` and `bou wiki` match whole names instead:
 a folder called `my-app`, `old-name` or `prototype`, or the word `my-app` in the title. It
 applies when searching, so you can change it at any time without rebuilding anything.
+
+## Search by meaning
+
+Optional. It also finds conversations that say the same thing in other words or in another language. It runs on the
+processor, without a GPU or a server:
+
+```bash
+uv tool install --editable '.[semantic]'   # in the repository folder
+bou embed
+```
+
+The first run downloads a model (Qwen3-Embedding-0.6B, about 925 MB, into `~/.cache/bou`) and reads
+every conversation: some 25 minutes for 260 conversations on a 12-core desktop. You can interrupt
+it; the next run goes on where it stopped. After that it only computes what is new, so add it to cron:
+
+```
+50 * * * * nice $HOME/.local/bin/bou embed >> $HOME/bou/embed.log 2>&1
+```
+
+While `vectors.db` exists, `bou search` and the MCP server merge the results by words and by meaning:
+
+- Text in quotes is still searched literally, by words only.
+- There are always results, even if none is really about what you asked.
+- If the model or the libraries are missing, it searches by words and tells you.
+- Each `bou search` loads the model, which takes a second or two. The MCP server loads it in the first search
+  (about 1.6 GB of memory per agent session) and frees it after ten minutes without searches.
+
+Restart your agents after turning it on or off. To turn it off, remove the cron line and delete `vectors.db`.
 
 ## Wiki
 

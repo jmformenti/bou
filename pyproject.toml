@@ -8,6 +8,9 @@ license-files = ["LICENSE"]
 requires-python = ">=3.12"
 dependencies = ["mcp>=2,<3"]
 
+[project.optional-dependencies]
+semantic = ["numpy>=2,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.20,<1"]
+
 [project.scripts]
 bou = "bou.cli:main"
 
@@ -19,7 +22,7 @@ build-backend = "hatchling.build"
 packages = ["src/bou"]
 
 [dependency-groups]
-dev = ["pytest>=9"]
+dev = ["numpy>=2,<3", "pytest>=9"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

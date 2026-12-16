@@ -6,7 +6,8 @@
 ## Conventions
 
 - Everything in this repository is in English: code, messages and docs.
-- Python ≥ 3.12 with uv; standard library only, except for the `mcp` SDK.
+- Python ≥ 3.12 with uv; standard library only, except for the `mcp` SDK and the
+  optional `semantic` extra, which only `semantic.py` imports.
 - One module per agent in `src/bou/agents/`: it reads `raw/` and returns `Conversation`.
 - `text/` depends only on `raw/`: `bou build --all` must produce the same files.
 - Never modify or delete anything in `raw/`, nor the agents' originals.
@@ -48,3 +49,7 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
 - **Ranking**: best chunk per conversation, scaled by how many query words it has. Words of
   8+ letters lose the last 3, to match across languages. Adding up several chunks was
   measured and ranked worse.
+- **Search by meaning** (`semantic.py`): `vectors.db` is both the data and the switch. Vectors are keyed by
+  a hash of the model and the text, so they survive an index rebuild. Its results are merged with the ones by
+  words by rank, not by score. The q4 ONNX model is deliberate: the int8 one is faster but strays
+  from the original and ranked clearly worse.

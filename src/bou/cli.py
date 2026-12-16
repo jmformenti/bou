@@ -4,22 +4,22 @@ import fcntl
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from . import backup, build, config, importer, index, notes, wiki
+from . import backup, build, config, importer, index, notes, semantic, wiki
 from .config import BouError
 
 GITIGNORE = "/*\n!/.gitignore\n!/notes/\n!/wiki/\n"
 
 
 @contextmanager
-def lock(cfg, wait: float = 0):
+def lock(cfg, wait: float = 0, name: str = ".lock"):
     """Keep cron and manual runs from overlapping."""
     until = time.monotonic() + wait
-    with open(cfg.home / ".lock", "w") as f:
+    with open(cfg.home / name, "w") as f:
         while True:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -80,6 +80,13 @@ def cmd_build(args) -> int:
     cfg = config.load()
     with lock(cfg):
         return do_build(cfg, args.all)
+
+
+def cmd_embed(args) -> int:
+    cfg = config.load()
+    with lock(cfg, name=".embed.lock"), closing(index.connect(cfg)) as db:  # its own lock: it can take long, and sync must go on
+        print(f"vectors: {semantic.embed(cfg, db)} computed")
+    return 0
 
 
 def cmd_sync(args) -> int:
@@ -156,6 +163,10 @@ def cmd_status(args) -> int:
         last = state.get("wiki", {}).get(name, {})
         done = f"updated {last['at']} (commit {last['commit']})" if last else "never updated by bou wiki"
         print(f"  wiki/{name}: {done}, {len(wiki.pending(cfg, name))} sources pending")
+    if cfg.vectors.exists():
+        with closing(index.connect(cfg)) as db:
+            missing, total = semantic.pending(cfg, db)
+        print(f"  search by meaning: {total - missing} of {total} chunks ready" + (" (run: bou embed)" if missing else ""))
     if w := index.stale_warning(cfg):
         print(w)
     for agent, n in build.unreadable(cfg.raw).items():
@@ -187,6 +198,8 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("build", help="convert raw/ to Markdown")
     p.add_argument("--all", action="store_true", help="rebuild everything from scratch")
     p.set_defaults(fn=cmd_build)
+    p = sub.add_parser("embed", help="turn on the search by meaning: compute the missing vectors (needs the semantic extra)")
+    p.set_defaults(fn=cmd_embed)
     p = sub.add_parser("sync", help="import + build + commit notes and wiki to git (for cron)")
     p.set_defaults(fn=cmd_sync)
     p = sub.add_parser("backup", help="encrypted snapshot of raw/, notes/ and wiki/, pushed to git (sync does it daily)")

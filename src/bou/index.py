@@ -1,7 +1,8 @@
-"""Full-text search (SQLite FTS5) over text/, notes/ and wiki/. index.db is disposable."""
+"""Search over text/, notes/ and wiki/: full text (SQLite FTS5) and, optionally, by meaning. index.db is disposable."""
 import json
 import re
 import sqlite3
+import textwrap
 import unicodedata
 from collections import Counter
 from contextlib import closing
@@ -9,6 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import semantic
 from .config import BouError, Config, tilde
 
 SCHEMA_VERSION = 4
@@ -17,6 +19,7 @@ CHUNK = 1500  # approximate characters per chunk
 PARTIAL_PENALTY = 0.75
 WIKI_BOOST = 1.5  # a summary should come before the conversations it sums up
 LONG_WORD = 8
+DEPTH = 40  # results of each search that get merged
 SCHEMA = """
 CREATE TABLE docs(id INTEGER PRIMARY KEY, file TEXT UNIQUE, sig TEXT, ref TEXT, title TEXT,
                   agent TEXT, date TEXT, updated TEXT, project TEXT, partial INTEGER, source TEXT);
@@ -182,7 +185,7 @@ def mentions(name: str, text: str) -> bool:
     return re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I) is not None
 
 
-def _open(cfg: Config) -> sqlite3.Connection:
+def connect(cfg: Config) -> sqlite3.Connection:
     if not cfg.db.exists():
         raise BouError("There is no index yet. Run: bou build")
     db = _connect(cfg.db)
@@ -196,7 +199,7 @@ def _hit(r: sqlite3.Row, line: int, snippet: str) -> Hit:
 
 def _source(cfg: Config, source: str) -> str:
     """The source as it is saved: the shell may have expanded ~. A wrong one is an error, not an empty result."""
-    with closing(_open(cfg)) as db:
+    with closing(connect(cfg)) as db:
         known = sorted(r[0] for r in db.execute("SELECT DISTINCT source FROM docs WHERE source != ''"))
     for s in (source.rstrip("/"), tilde(source)):
         if s in known:
@@ -212,9 +215,8 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
     if not listing and not phrases and not terms:
         return []
     anything = " OR ".join(terms + phrases)
-    where, args = ["fts MATCH ?"], [f"({' AND '.join(phrases)}) AND ({anything})" if phrases else anything]
-    if listing:
-        where, args = ["1"] if agent else ["d.agent != 'wiki'"], []
+    match = f"({' AND '.join(phrases)}) AND ({anything})" if phrases else anything
+    where, args = ["d.agent != 'wiki'" if listing and not agent else "1"], []
     if project:
         where.append("in_project(?, d.project, d.title, d.file)")
         args.append(project)
@@ -228,18 +230,18 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
         where.append("d.updated >= ?")  # also the ones that started earlier and went on
         args.append(since)
     if listing:
-        with closing(_open(cfg)) as db:
+        with closing(connect(cfg)) as db:
             return [_hit(r, 1, "") for r in db.execute(
                 f"SELECT d.* FROM docs d WHERE {' AND '.join(where)} ORDER BY d.updated DESC, d.file LIMIT ?", (*args, limit))]
     sql = f"""SELECT d.*, c.id AS chunk, c.line, bm25(fts, 3.0, 2.0, 1.0) AS score,
                      snippet(fts, 2, '«', '»', '…', 40) AS snip
               FROM fts JOIN chunks c ON c.id = fts.rowid JOIN docs d ON d.id = c.doc
-              WHERE {' AND '.join(where)}"""
+              WHERE fts MATCH ? AND {' AND '.join(where)}"""
     best: dict[int, tuple[float, sqlite3.Row]] = {}
-    with closing(_open(cfg)) as db:
+    with closing(connect(cfg)) as db:
         # A chunk with every word beats one that repeats a single word
         matched = Counter(r[0] for t in terms for r in db.execute("SELECT rowid FROM fts WHERE fts MATCH ?", (t,)))
-        for r in db.execute(sql, args):
+        for r in db.execute(sql, (match, *args)):
             score = r["score"] * (PARTIAL_PENALTY if r["partial"] else 1)  # bm25: the more negative, the better
             if r["agent"] == "wiki":
                 score *= WIKI_BOOST
@@ -247,8 +249,27 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
                 score *= matched[r["chunk"]] / len(terms)
             if r["id"] not in best or score < best[r["id"]][0]:
                 best[r["id"]] = (score, r)
-    rows = [r for _, r in sorted(best.values(), key=lambda x: (x[0], x[1]["file"]))[:limit]]
-    return [_hit(r, r["line"], re.sub(r"\s+", " ", r["snip"]).strip()) for r in rows]
+        depth = max(limit, DEPTH)
+        rows = [r for _, r in sorted(best.values(), key=lambda x: (x[0], x[1]["file"]))[:depth]]
+        hits = [_hit(r, r["line"], re.sub(r"\s+", " ", r["snip"]).strip()) for r in rows]
+        if phrases:  # quotes ask for the literal text
+            return hits[:limit]
+        near = []
+        for r in semantic.rank(cfg, db, query, " AND ".join(where), args, depth):
+            doc = db.execute("SELECT * FROM docs WHERE id = ?", (r["doc"],)).fetchone()
+            near.append(_hit(doc, r["line"], textwrap.shorten(r["body"], 240, placeholder="…")))
+    return merge(hits, near)[:limit]
+
+
+def merge(hits: list[Hit], near: list[Hit]) -> list[Hit]:
+    """Reciprocal rank fusion. Each document keeps the snippet of the search that ranked it higher."""
+    score, best = Counter(), {}
+    for found in (hits, near):
+        for i, h in enumerate(found):
+            score[h.file] += 1 / (60 + i)
+            if h.file not in best or i < best[h.file][0]:
+                best[h.file] = (i, h)
+    return [best[file][1] for file, _ in score.most_common()]
 
 
 def find(cfg: Config, ref: str) -> Path:
@@ -256,7 +277,7 @@ def find(cfg: Config, ref: str) -> Path:
     ref = ref.strip().removesuffix(".md")
     if ref in {f"wiki/{n.removesuffix('.md')}" for n in WIKI_SKIP} and (cfg.home / f"{ref}.md").exists():
         return cfg.home / f"{ref}.md"  # not searchable, but whoever edits the wiki needs them
-    with closing(_open(cfg)) as db:
+    with closing(connect(cfg)) as db:
         files = [r["file"] for r in db.execute(
             "SELECT file FROM docs WHERE ref = ?1 OR file = ?1 || '.md' OR (length(?1) > 8 AND agent NOT IN ('notes', 'wiki') AND ref = substr(?1, -8))", (ref,))]
     if not files:
@@ -280,7 +301,7 @@ def show(cfg: Config, ref: str, start: int = 1, lines: int = 0) -> str:
 
 
 def stale_warning(cfg: Config) -> str:
-    """Warning when the memory is out of date, shown as the first line of every search."""
+    """Warning when the memory is out of date or the search is limited, shown as the first line of every search."""
     state = cfg.load_state()
     ok = state.get("import_ok_at")
     if errors := state.get("import", {}).get("errors", []) + state.get("build", {}).get("errors", []):
@@ -290,7 +311,7 @@ def stale_warning(cfg: Config) -> str:
     saved = state.get("backup_ok_at")
     if cfg.backup and (not saved or datetime.now() - datetime.fromisoformat(saved) > timedelta(hours=72)):
         return f"⚠ No backup since {saved or 'ever'}. Run: bou backup"
-    return ""
+    return semantic.warning(cfg)
 
 
 def format_hits(cfg: Config, hits: list[Hit], listing_limit: int = 0) -> str:
