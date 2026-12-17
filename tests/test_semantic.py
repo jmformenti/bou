@@ -2,6 +2,9 @@
 from contextlib import closing
 from datetime import datetime
 
+import threading
+import time
+
 import numpy as np
 import pytest
 
@@ -30,6 +33,11 @@ def cfg(tmp_path, monkeypatch):
     note(c, "cert", "Renew the certificate of the home server")
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("BOU_HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))
+    (tmp_path / "run").mkdir()
+    monkeypatch.setattr(semantic, "_start", lambda: None)  # no shared process unless a test starts one
+    monkeypatch.setattr(semantic, "_started", -float("inf"))
+    monkeypatch.setattr(semantic, "WAIT", 0.3)
     monkeypatch.setattr(semantic, "installed", lambda: True)
     monkeypatch.setattr(semantic, "download", fake_download)
     monkeypatch.setattr(semantic, "Model", FakeModel)
@@ -138,3 +146,44 @@ def test_cli(cfg, capsys):
     assert "2 computed" in capsys.readouterr().out
     assert cli.main(["status"]) == 0
     assert "2 of 2 chunks ready" in capsys.readouterr().out
+
+
+def serve_in_thread(idle=5):
+    model = FakeModel()
+    t = threading.Thread(target=semantic.serve, args=(semantic.socket_path(), idle, model), daemon=True)
+    t.start()
+    for _ in range(50):
+        if semantic.socket_path().exists():
+            break
+        time.sleep(0.02)
+    return t, model
+
+
+def test_searches_share_one_model(cfg, monkeypatch):
+    embed(cfg)
+    monkeypatch.setattr(semantic, "_start", serve_in_thread)
+    FakeModel.calls.clear()
+    assert ids(cfg, "star")[0] == "notes/fav"
+    assert ids(cfg, "padlock")[0] == "notes/cert"
+    assert semantic._model is None  # the searches did not load their own
+    assert len(FakeModel.calls) == 2 and semantic.socket_path().stat().st_mode & 0o777 == 0o600
+
+
+def test_only_one_model_process(cfg):
+    first, _ = serve_in_thread()
+    second = threading.Thread(target=semantic.serve, args=(semantic.socket_path(), 5, FakeModel()))
+    second.start()
+    second.join(2)
+    assert not second.is_alive() and first.is_alive()
+
+
+def test_model_process_stops_when_idle(cfg):
+    t, _ = serve_in_thread(idle=0.2)
+    t.join(2)
+    assert not t.is_alive() and not semantic.socket_path().exists()
+
+
+def test_own_model_if_the_process_does_not_start(cfg):
+    embed(cfg)
+    assert ids(cfg, "star")[0] == "notes/fav"
+    assert semantic._model is not None

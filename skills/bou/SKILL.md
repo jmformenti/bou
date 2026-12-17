@@ -24,9 +24,10 @@ codex, opencode, copilot, antigravity, notes, wiki), `-s <agent folder>` (e.g. `
 
 ## How to use it
 
-1. Search with two to four specific terms: error text, names, ticket ids. It matches words,
-   not meaning: if nothing comes up, try synonyms or another language (the conversations are
-   in Catalan, Spanish and English).
+1. Search with two to four specific terms: error text, names, ticket ids. If nothing comes up,
+   try synonyms or another language (the conversations are in Catalan, Spanish and English).
+   If the user turned on the search by meaning, it also finds the same idea in other words, but it
+   always returns something: check that a result is really about it.
 2. Open the best result with `bou show` before answering: the snippet is not enough. For
    long ones, read in parts with `--start <line> --lines 200`.
 3. Answer with what was found, and cite the date, the agent and the conversation id.

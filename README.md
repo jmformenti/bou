@@ -157,8 +157,9 @@ While `vectors.db` exists, `bou search` and the MCP server merge the results by 
 - Text in quotes is still searched literally, by words only.
 - There are always results, even if none is really about what you asked.
 - If the model or the libraries are missing, it searches by words and tells you.
-- Each `bou search` loads the model, which takes a second or two. The MCP server loads it in the first search
-  (about 1.6 GB of memory per agent session) and frees it after ten minutes without searches.
+- All searches share one copy of the model (about 1.3 GB of memory): the first one starts a process that keeps it
+  loaded, which takes a couple of seconds, and the process stops by itself after ten minutes without searches. It
+  needs no setup: it is `bou` itself, and only you can talk to it. If it cannot start, each search loads its own copy.
 
 Restart your agents after turning it on or off. To turn it off, remove the cron line and delete `vectors.db`.
 
