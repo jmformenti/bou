@@ -22,10 +22,11 @@ makes them searchable, from the terminal and from the agents themselves over MCP
 ## Install
 
 ```bash
-git clone https://github.com/jmformenti/bou && cd bou
-uv tool install --editable .
+uv tool install bou-memory                                  # or 'bou-memory[semantic]', see below
 bou run                                                     # first copy, into ~/.local/share/bou
 ```
+
+The package is called `bou-memory`; the command it installs is `bou`. Upgrade with `uv tool upgrade bou-memory`.
 
 To keep the data somewhere else, for example on another disk, run `bou init /that/folder` before.
 
@@ -38,15 +39,15 @@ command `~/.local/bin/bou` and argument `mcp`. For example:
 | Codex | `codex mcp add bou -- ~/.local/bin/bou mcp` |
 | Others | in their MCP settings: `{"mcpServers": {"bou": {"command": "/home/you/.local/bin/bou", "args": ["mcp"]}}}` |
 
-If an agent does not have MCP, use the skill in `skills/bou/` instead: it teaches the agent to search
+If an agent does not have MCP, use the skill that comes with it instead: it teaches the agent to search
 with the `bou` command, so it needs permission to run `bou search` and `bou show` in the terminal.
-Link it from the agent's skills folder:
+`bou skill` links it into the agent's skills folder:
 
 | Agent | How |
 |---|---|
-| Antigravity | `mkdir -p ~/.gemini/config/skills && ln -s "$PWD/skills/bou" ~/.gemini/config/skills/bou` |
-| Claude Code | `mkdir -p ~/.claude/skills && ln -s "$PWD/skills/bou" ~/.claude/skills/bou` |
-| Others | any agent that reads `SKILL.md` files: in its own skills folder |
+| Antigravity | `bou skill ~/.gemini/config/skills` |
+| Claude Code | `bou skill ~/.claude/skills` |
+| Others | any agent that reads `SKILL.md` files: `bou skill` with its own skills folder (`bou skill` alone prints where the skill is) |
 
 Use one or the other, not both: they do the same.
 
@@ -164,10 +165,10 @@ applies when searching, so you can change it at any time without rebuilding anyt
 ## Search by meaning
 
 Optional. It also finds conversations that say the same thing in other words or in another language. It runs on the
-processor, without a GPU or a server. Install the extra, in the repository folder, and turn it on:
+processor, without a GPU or a server. Install the extra and turn it on:
 
 ```bash
-uv tool install --editable '.[semantic]'
+uv tool install --reinstall 'bou-memory[semantic]'         # from a clone: uv tool install --editable '.[semantic]'
 ```
 
 ```toml
@@ -287,8 +288,13 @@ repository and delete the old one.
 ## Development
 
 ```bash
+git clone https://github.com/jmformenti/bou && cd bou
+uv tool install --editable .                                # the bou command runs this copy
 uv run pytest
 ```
+
+To publish a release: raise `version` in `pyproject.toml`, commit, then `git tag v0.1.0 && git push --tags`.
+The `publish` workflow builds it, tests it and uploads it to PyPI.
 
 ## License
 

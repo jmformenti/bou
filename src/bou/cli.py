@@ -225,6 +225,25 @@ def cmd_status(args) -> int:
     return 0
 
 
+SKILL = Path(__file__).parent / "skills" / "bou"
+
+
+def cmd_skill(args) -> int:
+    if not args.dir:
+        print(SKILL)
+        return 0
+    target = Path(args.dir).expanduser() / "bou"
+    if target.is_symlink() and target.resolve() == SKILL.resolve():
+        print(f"already there: {target}")
+        return 0
+    if target.exists() or target.is_symlink():
+        raise BouError(f"{target} already exists; remove it first")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.symlink_to(SKILL, target_is_directory=True)
+    print(f"{target} -> {SKILL}")
+    return 0
+
+
 def cmd_mcp(args) -> int:
     from . import mcp_server  # the SDK is slow to load
 
@@ -232,8 +251,18 @@ def cmd_mcp(args) -> int:
     return 0
 
 
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("bou-memory")
+    except PackageNotFoundError:
+        return "unknown"
+
+
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="bou", description="Memory of conversations with coding agents")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
     p = sub.add_parser("init", help="prepare the data folder")
     p.add_argument("home")
@@ -275,6 +304,9 @@ def parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_wiki)
     sub.add_parser("status", help="memory status").set_defaults(fn=cmd_status)
     sub.add_parser("mcp", help="MCP server over stdio").set_defaults(fn=cmd_mcp)
+    p = sub.add_parser("skill", help="link the skill for agents without MCP into their skills folder")
+    p.add_argument("dir", nargs="?", default="", help="the agent's skills folder, e.g. ~/.claude/skills (none: print where the skill is)")
+    p.set_defaults(fn=cmd_skill)
     return ap
 
 
