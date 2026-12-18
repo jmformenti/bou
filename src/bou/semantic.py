@@ -1,5 +1,5 @@
-"""Optional search by meaning (needs the `semantic` extra). It is on as long as vectors.db exists, which
-`bou embed` creates. vectors.db is disposable. It holds one vector per chunk of index.db, and no text.
+"""Optional search by meaning (needs the `semantic` extra), on with `[semantic] enabled = true`. Its vectors
+are in vectors.db, which is disposable: one vector per chunk of index.db, and no text.
 
 Searches share one copy of the model: the first one starts a process that keeps it loaded (`python -m bou.semantic`)
 and stops by itself when nobody asks for a while. If that fails, each process loads its own."""
@@ -50,9 +50,14 @@ def installed() -> bool:
     return all(importlib.util.find_spec(m) for m in ("onnxruntime", "tokenizers", "numpy"))
 
 
+def ready() -> str:
+    """What is missing, if anything."""
+    return "" if installed() else f"the semantic extra is not installed. Run: {INSTALL}"
+
+
 def warning(cfg: Config) -> str:
-    """Why searches go by words only although there are vectors."""
-    if not cfg.vectors.exists():
+    """Why searches go by words only although the search by meaning is on."""
+    if not cfg.semantic or not cfg.vectors.exists():
         return ""
     if not installed():
         return f"⚠ Searching by words only: the semantic extra is not installed. Run: {INSTALL}"
@@ -242,14 +247,17 @@ def pending(cfg: Config, index: sqlite3.Connection) -> tuple[int, int]:
 
 def embed(cfg: Config, index: sqlite3.Connection) -> int:
     """Compute the missing vectors, latest conversations first. It can be interrupted: the next run goes on."""
+    if not cfg.semantic:
+        raise BouError("The search by meaning is off. Turn it on in the settings: [semantic] enabled = true")
     if not installed():
         raise BouError(f"The semantic extra is not installed. Run: {INSTALL}")
-    download()
-    model = Model()  # before creating vectors.db, which turns the search on
     texts = {key: text for _, key, text in _chunks(index)}
     with closing(_open(cfg)) as db:
         known = {r[0] for r in db.execute("SELECT key FROM vectors")}
         missing = [k for k in texts if k not in known]
+        if missing:  # loading the model takes time and memory: only when there is something to do
+            download()
+            model = Model()
         shown = time.monotonic()
         for n, key in enumerate(missing, 1):
             with db:
@@ -266,7 +274,7 @@ def embed(cfg: Config, index: sqlite3.Connection) -> int:
 def rank(cfg: Config, index: sqlite3.Connection, query: str, where: str, args, limit: int) -> list[sqlite3.Row]:
     """The closest chunk of each document, closest first. Empty if the search by meaning is off or fails."""
     global _failure
-    if not cfg.vectors.exists() or (warning(cfg) and not _failure):
+    if not cfg.semantic or not cfg.vectors.exists() or (warning(cfg) and not _failure):
         return []
     try:
         known = _known(cfg)

@@ -51,30 +51,30 @@ def test_copilot_automatic_name_is_not_a_title(tmp_path):
     assert copilot.parse(tmp_path / "s-1/events.jsonl").title == ""
 
 
-def test_exclude(tmp_path):
+def test_skip(tmp_path):
     cfg = Config(tmp_path)
     for name, cwd in (("real", "/p/shop"), ("auto", "/p/shop/eval/1")):
         copilot_session(cfg.raw / "copilot/pc/session-state" / name, cwd)
     names = lambda: sorted(f.stem[-4:] for f in cfg.text.glob("copilot/*.md"))
     build.run(cfg)
     assert names() == ["auto", "real"]
-    cfg.exclude = {"copilot": ["*/eval/*"]}
+    cfg.skip = ["*/eval/*"]
     build.run(cfg)  # a change of settings applies without --all
     assert names() == ["real"]
-    cfg.exclude = {}
+    cfg.skip = []
     build.run(cfg)
     assert names() == ["auto", "real"]
 
 
-@pytest.mark.parametrize("line", ['nobody = ["x"]', 'copilot = "x"'])
-def test_exclude_is_checked(tmp_path, monkeypatch, line):
+@pytest.mark.parametrize("text", ['[sources]\nskip = "x"', '[sources.nobody]\nfolders = ["x"]'])
+def test_skip_is_checked(tmp_path, monkeypatch, text):
     (tmp_path / "raw").mkdir()
     (tmp_path / "bou").mkdir()
-    (tmp_path / "bou/config.toml").write_text(f"[exclude]\n{line}\n")
+    (tmp_path / "bou/config.toml").write_text(text + "\n")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("BOU_HOME", str(tmp_path))
-    with pytest.raises(BouError, match="exclude"):
-        config.load()
+    cfg = config.load()
+    assert cfg.skip == [] and len(cfg.errors) == 1 and "sources" in cfg.errors[0]
 
 
 SCHEMA = """

@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 
 from bou import index, wiki
-from bou.config import BouError, Config
+from bou.config import BouError, Config, Wiki
 
 FAKE = """#!/usr/bin/env python3
 import json, pathlib, sys
@@ -40,7 +40,7 @@ def cfg(tmp_path, monkeypatch):
         (home / d).mkdir(parents=True)
     (home / ".gitignore").write_text("/*\n!/notes/\n!/wiki/\n")
     subprocess.run(["git", "init", "-q", home], check=True)
-    return Config(home)
+    return Config(home, wiki_settings=Wiki(("shop",)))
 
 
 def fake(tmp_path, body=GOOD, subtype="success"):

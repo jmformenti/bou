@@ -48,12 +48,18 @@ def test_failure_is_reported_and_not_recorded(cfg):
     assert cfg.load_state()["backup_ok_at"] == before
 
 
-def test_due_and_warning(cfg):
+def test_warning(cfg):
     now = datetime.now()
-    assert backup.due(cfg)
     cfg.save_state({"import_ok_at": now.isoformat(), "backup_ok_at": now.isoformat()})
-    assert not backup.due(cfg) and index.stale_warning(cfg) == ""
+    assert index.stale_warning(cfg) == ""
     cfg.save_state({"import_ok_at": now.isoformat(), "backup_ok_at": (now - timedelta(hours=73)).isoformat()})
-    assert backup.due(cfg) and "No backup" in index.stale_warning(cfg)
+    assert "No backup" in index.stale_warning(cfg)
     cfg.backup = None
-    assert not backup.due(cfg) and index.stale_warning(cfg) == ""
+    assert index.stale_warning(cfg) == ""
+
+
+def test_not_ready_without_password(cfg):
+    cfg.save_state({"import_ok_at": datetime.now().isoformat()})
+    cfg.backup.password_file.unlink()
+    assert "does not exist" in backup.ready(cfg)
+    assert "not ready" in index.stale_warning(cfg)

@@ -27,7 +27,7 @@ class FakeModel:
 def cfg(tmp_path, monkeypatch):
     for d in ("raw", "text", "notes/inbox"):
         (tmp_path / d).mkdir(parents=True)
-    c = Config(tmp_path)
+    c = Config(tmp_path, semantic=True)
     c.save_state({"import_ok_at": datetime.now().isoformat()})
     note(c, "fav", "We added favourites to the gallery")
     note(c, "cert", "Renew the certificate of the home server")
@@ -72,6 +72,20 @@ def ids(cfg, query, **k):
 def test_off_without_vectors(cfg):
     assert ids(cfg, "star") == []
     assert not FakeModel.calls and not cfg.vectors.exists() and index.stale_warning(cfg) == ""
+
+
+def test_off_in_the_settings(cfg):
+    embed(cfg)
+    cfg.semantic = False
+    assert ids(cfg, "star") == [] and index.stale_warning(cfg) == ""
+    with pytest.raises(BouError, match="off"):
+        embed(cfg)
+
+
+def test_nothing_to_do_does_not_load_the_model(cfg, monkeypatch):
+    embed(cfg)
+    monkeypatch.setattr(semantic, "Model", None)  # it would fail if called
+    assert embed(cfg) == 0
 
 
 def test_finds_by_meaning(cfg):
@@ -141,7 +155,10 @@ def test_missing_extra(cfg, monkeypatch):
         embed(cfg)
 
 
-def test_cli(cfg, capsys):
+def test_cli(cfg, capsys, monkeypatch, tmp_path):
+    (tmp_path / "settings/bou").mkdir(parents=True)
+    (tmp_path / "settings/bou/config.toml").write_text("[semantic]\nenabled = true\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "settings"))
     assert cli.main(["embed"]) == 0
     assert "2 computed" in capsys.readouterr().out
     assert cli.main(["status"]) == 0

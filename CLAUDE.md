@@ -23,13 +23,13 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
 `skills/bou/` is for agents without MCP: keep it in step with `INSTRUCTIONS` in `mcp_server.py` and the CLI.
 
 - **Sources**: `raw/<agent>/<origin>/.source` notes which folder it is a copy of. `bou` writes it, and it
-  decides where that folder is copied next time, whatever the order in `[folders]`.
+  decides where that folder is copied next time, whatever the order in `[sources.<agent>] folders`.
 - **Claude Code**: one JSONL per session, one record per content block. What the person
   wrote is mixed with system notices: see `agents/claude.py:clean_user`.
 - **Codex**: the user's text follows `## My request for Codex:`; titles are in
   `session_index.jsonl`.
 - **Copilot**: `session-state/<id>/events.jsonl`. The SDK writes there too, so automated runs mix
-  with real conversations: that is what `[exclude]` is for. It applies in `build.py`, never to `raw/`.
+  with real conversations: that is what `[sources] skip` is for. It applies in `build.py`, never to `raw/`.
 - **OpenCode**: one SQLite database for everything. Each session is exported, rows untouched, to
   `raw/opencode/<origin>/export/`. Read `session_message` first and `message`/`part` only if it is
   empty: after the migration only the new tables grow. Not imported from containers.
@@ -49,7 +49,12 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
 - **Ranking**: best chunk per conversation, scaled by how many query words it has. Words of
   8+ letters lose the last 3, to match across languages. Adding up several chunks was
   measured and ranked worse.
-- **Search by meaning** (`semantic.py`): `vectors.db` is both the data and the switch. Vectors are keyed by
+- **Settings** (`config.py`): a mistake turns off only what it affects, kept in `Config.errors`; nothing but a data
+  folder that cannot be found may stop the import. Features are off by default, sources on.
+- **`bou run`** (`run.py`): cron starts it every ten minutes; each task is due after its period minus that tick
+  (`config.TICK`), retried within the hour after a failure, and skipped quietly while not ready. One lock for
+  everything: a run that finds another one going exits without a word. `health.py` gathers what is wrong.
+- **Search by meaning** (`semantic.py`): `[semantic] enabled` is the switch; vectors.db holds the data. Vectors are keyed by
   a hash of the model and the text, so they survive an index rebuild. Its results are merged with the ones by
   words by rank, not by score. The q4 ONNX model is deliberate: the int8 one is faster but strays
   from the original and ranked clearly worse. Searches ask a shared process

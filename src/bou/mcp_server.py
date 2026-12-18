@@ -37,7 +37,7 @@ def _instructions() -> str:
     try:
         cfg = config.load()
         wiki = str(cfg.wiki)
-        if cfg.vectors.exists() and not semantic.warning(cfg):
+        if cfg.semantic and cfg.vectors.exists() and not semantic.warning(cfg):
             matching = MEANING
     except config.BouError:  # not configured yet: the tools will say so
         pass

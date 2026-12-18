@@ -171,13 +171,13 @@ def parse_query(query: str) -> tuple[list[str], list[str]]:
 
 
 def in_project(cfg: Config, project: str, path: str, title: str, file: str) -> bool:
-    """Any part of the path or file name or, if the project is in [projects], whole names only:
+    """Any part of the path or file name or, if the project is in [aliases], whole names only:
     a folder called like the project or one of its aliases, or the project's name as a word in the title."""
     project = project.lower()
-    if project not in cfg.projects:
+    if project not in cfg.aliases:
         return project in f"{path} {file}".lower()
     folders = path.lower().split("/")
-    return (project in folders or any(a in folders for a in cfg.projects[project])
+    return (project in folders or any(a in folders for a in cfg.aliases[project])
             or mentions(project, f"{title} {file.split('/')[-1]}"))
 
 
@@ -301,17 +301,10 @@ def show(cfg: Config, ref: str, start: int = 1, lines: int = 0) -> str:
 
 
 def stale_warning(cfg: Config) -> str:
-    """Warning when the memory is out of date or the search is limited, shown as the first line of every search."""
-    state = cfg.load_state()
-    ok = state.get("import_ok_at")
-    if errors := state.get("import", {}).get("errors", []) + state.get("build", {}).get("errors", []):
-        return f"⚠ The last sync failed ({len(errors)} errors; see: bou status). Last successful import: {ok or 'never'}."
-    if not ok or datetime.now() - datetime.fromisoformat(ok) > timedelta(hours=24):
-        return f"⚠ The memory has not been updated since {ok or 'never'}. Run: bou sync"
-    saved = state.get("backup_ok_at")
-    if cfg.backup and (not saved or datetime.now() - datetime.fromisoformat(saved) > timedelta(hours=72)):
-        return f"⚠ No backup since {saved or 'ever'}. Run: bou backup"
-    return semantic.warning(cfg)
+    """One line on every search when something is wrong: see health.py."""
+    from . import health  # it needs modules that need this one
+
+    return health.warning(cfg)
 
 
 def format_hits(cfg: Config, hits: list[Hit], listing_limit: int = 0) -> str:

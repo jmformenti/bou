@@ -265,7 +265,7 @@ def test_project_aliases(cfg):
     index.update(cfg)
     ids = lambda p: sorted(h.id for h in index.search(cfg, "hello", project=p))
     assert ids("web") == ["bbbb2222"] and ids("old") == ["aaaa1111", "eeee5555"]
-    cfg.projects = {"api": ["old-name"]}
+    cfg.aliases = {"api": ["old-name"]}
     assert ids("API") == ["aaaa1111", "bbbb2222", "cccc3333"]
     assert ids("old") == ["aaaa1111", "eeee5555"]  # not listed: any part of the path, as always
 

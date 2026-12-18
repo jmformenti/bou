@@ -98,8 +98,22 @@ class Source:
     text: str
 
 
-def projects(cfg: Config) -> list[str]:
+def with_pages(cfg: Config) -> list[str]:
     return sorted(d.name for d in cfg.wiki.glob("*") if d.is_dir() and not d.name.startswith("."))
+
+
+def _claude() -> str:
+    # cron does not have ~/.local/bin in its PATH
+    return shutil.which("claude") or str(Path.home() / ".local/bin/claude")
+
+
+def ready(cfg: Config) -> str:
+    """What is missing, if anything."""
+    if not cfg.wiki_settings.projects:
+        return 'no projects. Add them to the settings: [wiki] projects = ["my-app"]'
+    if not os.access(_claude(), os.X_OK):
+        return "Claude Code (claude) is not installed"
+    return ""
 
 
 def _condense(text: str, skip: int) -> str:
@@ -163,15 +177,12 @@ def _export_code(repo: Path, dest: Path) -> str:
 
 
 def _ask(cfg: Config, folder: Path, prompt: str) -> tuple[str, float]:
-    # cron does not have ~/.local/bin in its PATH
-    binary = shutil.which("claude") or str(Path.home() / ".local/bin/claude")
+    binary = _claude()
     if not os.access(binary, os.X_OK):
         raise BouError("wiki: claude is not installed")
     cmd = [binary, "-p", "--output-format", "json", "--no-session-persistence",  # or it would end up in the memory
            "--restricted", "--safe-mode", "--strict-mcp-config", "--permission-mode", "acceptEdits",
-           "--tools", "Read,Grep,Glob,Edit,Write", "--max-budget-usd", str(cfg.wiki_max_usd)]
-    if cfg.wiki_model:
-        cmd += ["--model", cfg.wiki_model]
+           "--tools", "Read,Grep,Glob,Edit,Write", "--max-budget-usd", str(cfg.wiki_settings.max_usd)]
     try:
         r = subprocess.run(cmd, cwd=folder, input=prompt, capture_output=True, text=True, timeout=TIMEOUT)
     except subprocess.TimeoutExpired:
@@ -244,7 +255,7 @@ def update(cfg: Config, project: str, lock, tidy: bool = False) -> str:
     with lock(cfg):
         index.update(cfg)
         todo = pending(cfg, project)
-        if tidy and project not in projects(cfg):
+        if tidy and project not in with_pages(cfg):
             raise BouError(f"wiki: {project} has no pages to tidy")
         if tidy and cfg.load_state().get("wiki", {}).get(project, {}).get("tidy") == _digest(_pages(cfg.wiki), project):
             return f"{project}: no changes since the last tidy-up"
@@ -268,7 +279,7 @@ def update(cfg: Config, project: str, lock, tidy: bool = False) -> str:
         for n, s in enumerate(batch, 1):
             (folder / "sources" / f"{n:03}-{s.file.name}").write_text(s.text, encoding="utf-8")
         code = ""
-        if repo := cfg.wiki_code.get(project):
+        if repo := cfg.wiki_settings.code.get(project):
             commit = _export_code(repo, folder / "code")
             code = f"- code/: the project's current code, at commit {commit}. Use it to check what the {'pages' if tidy else 'sources'} say.\n"
         answer, cost = _ask(cfg, folder, (TIDY if tidy else PROMPT).format(

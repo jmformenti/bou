@@ -23,8 +23,8 @@ def _version(cfg: Config) -> str:
     h = hashlib.sha256()
     for f in sorted([here / "conversation.py", here / "secrets.py", *(here / "agents").glob("*.py")]):
         h.update(f.read_bytes())
-    if cfg.exclude:
-        h.update(json.dumps(cfg.exclude, sort_keys=True).encode())
+    if cfg.skip:
+        h.update(json.dumps(cfg.skip).encode())
     return h.hexdigest()[:16]
 
 
@@ -106,7 +106,7 @@ def run(cfg: Config, rebuild: bool = False) -> tuple[Counter, list[str]]:
 
     def emit(agent: str, conv: Conversation, src: str) -> str | None:
         conv.source = src
-        if any(fnmatchcase(conv.path, pattern) for pattern in cfg.exclude.get(agent, ())):
+        if any(fnmatchcase(conv.path, pattern) for pattern in cfg.skip):
             count["excluded"] += 1
             return None
         doc = render(conv)

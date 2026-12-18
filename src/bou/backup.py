@@ -6,12 +6,11 @@ be rebuilt is copied (raw/, notes/ and wiki/); old snapshots are never removed.
 import os
 import shutil
 import subprocess
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from .config import BouError, Config
 
-EVERY = timedelta(hours=23)
 PATHS = ("raw", "notes", "wiki", ".git", ".gitignore", "state.json")
 
 
@@ -26,26 +25,33 @@ def _run(cmd: list[str], **kw) -> str:
     return r.stdout
 
 
-def _restic(cfg: Config, *args: str) -> str:
+def _binary() -> str:
     # cron does not have ~/.local/bin in its PATH
-    binary = shutil.which("restic") or str(Path.home() / ".local/bin/restic")
-    if not os.access(binary, os.X_OK):
-        raise BouError("backup: restic is not installed")
+    return shutil.which("restic") or str(Path.home() / ".local/bin/restic")
+
+
+def ready(cfg: Config) -> str:
+    """What is missing, if anything."""
+    if not os.access(_binary(), os.X_OK):
+        return "restic is not installed"
     if not cfg.backup.password_file.exists():
-        raise BouError(f"backup: {cfg.backup.password_file} does not exist")
+        return (f"{cfg.backup.password_file} does not exist. Create it with: "
+                f"(umask 077; openssl rand -hex 24 > {cfg.backup.password_file})")
+    return ""
+
+
+def _restic(cfg: Config, *args: str) -> str:
+    if problem := ready(cfg):
+        raise BouError(f"backup: {problem}")
+    binary = _binary()
     env = {**os.environ, "RESTIC_REPOSITORY": str(cfg.backup.repo), "RESTIC_PASSWORD_FILE": str(cfg.backup.password_file)}
     return _run([binary, *args], cwd=cfg.home, env=env)
-
-
-def due(cfg: Config) -> bool:
-    last = cfg.load_state().get("backup_ok_at")
-    return cfg.backup is not None and (not last or datetime.now() - datetime.fromisoformat(last) > EVERY)
 
 
 def run(cfg: Config) -> str:
     """Take a snapshot, check the repository and push it. Returns a one-line summary."""
     if cfg.backup is None:
-        raise BouError("backup: not configured (see the README)")
+        raise BouError("The backup is off. Turn it on in the settings: [backup] enabled = true")
     repo = cfg.backup.repo
     git = ["git", "-C", str(repo)]
     if not (repo / "config").exists():
