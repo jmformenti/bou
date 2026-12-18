@@ -294,7 +294,8 @@ uv run pytest
 ```
 
 To publish a release: raise `version` in `pyproject.toml`, commit, then `git tag v0.1.0 && git push --tags`.
-The `publish` workflow builds it, tests it and uploads it to PyPI.
+The `publish` workflow builds it, tests it, uploads it to PyPI once you approve it in the `pypi` environment,
+and creates the GitHub release with the commits since the previous tag.
 
 ## License
 
