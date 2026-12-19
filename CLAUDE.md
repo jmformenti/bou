@@ -58,5 +58,6 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
   a hash of the model and the text, so they survive an index rebuild. Its results are merged with the ones by
   words by rank, not by score. The q4 ONNX model is deliberate: the int8 one is faster but strays
   from the original and ranked clearly worse. Searches ask a shared process
-  for the query's vector (a Unix socket in `$XDG_RUNTIME_DIR`, started on demand, stops when idle) and
+  for the query's vector (a Unix socket in `$XDG_RUNTIME_DIR`, or in a private folder of the temporary one when the path would be too long
+  for a socket, as on macOS; started on demand, stops when idle) and
   load their own model only if it fails: several agent sessions would otherwise hold one copy each.

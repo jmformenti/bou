@@ -1,9 +1,10 @@
 """Search by meaning, with a fake model: each vector says which topics a text is about."""
-from contextlib import closing
-from datetime import datetime
-
+import shutil
+import tempfile
 import threading
 import time
+from contextlib import closing
+from datetime import datetime
 
 import numpy as np
 import pytest
@@ -24,7 +25,16 @@ class FakeModel:
 
 
 @pytest.fixture
-def cfg(tmp_path, monkeypatch):
+def short_tmp(monkeypatch):
+    """A short temporary folder: pytest's own can be too long for a socket, as on macOS."""
+    d = tempfile.mkdtemp(prefix="bou-test-", dir="/tmp")
+    monkeypatch.setattr(tempfile, "tempdir", d)
+    yield d
+    shutil.rmtree(d)
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch, short_tmp):
     for d in ("raw", "text", "notes/inbox"):
         (tmp_path / d).mkdir(parents=True)
     c = Config(tmp_path, semantic=True)
@@ -204,3 +214,21 @@ def test_own_model_if_the_process_does_not_start(cfg):
     embed(cfg)
     assert ids(cfg, "star")[0] == "notes/fav"
     assert semantic._model is not None
+
+
+def test_long_socket_path_is_shortened(cfg, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / ("x" * 120)))
+    path = semantic.socket_path()
+    assert len(str(path)) < semantic.SUN_PATH and path.parent == semantic._short_dir()
+    serve_in_thread()
+    assert semantic._shared("star") == FakeModel()("star")
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+
+
+def test_short_socket_folder_must_be_private(cfg, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / ("x" * 120)))
+    semantic._short_dir().mkdir(mode=0o755)
+    semantic._short_dir().chmod(0o755)
+    with pytest.raises(OSError, match="not private"):
+        semantic.serve(semantic.socket_path(), 5, FakeModel())
+    assert semantic._shared("star") is None

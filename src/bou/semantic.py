@@ -10,8 +10,10 @@ import os
 import signal
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -109,11 +111,38 @@ class Model:
         return (v / np.linalg.norm(v)).tobytes()
 
 
+SUN_PATH = 104  # bytes a socket's path may take, its final NUL included: 104 on macOS, 108 on Linux
+
+
 def socket_path() -> Path:
-    """Only for this user: /run/user/<uid> is private. The model's name is in it, so a process of an older bou is never asked."""
+    """Only for this user: /run/user/<uid> is private. The model's name is in it, so a process of an older bou is never asked.
+    A path too long for a socket (macOS has no XDG_RUNTIME_DIR, and its cache folder can be long) is replaced by a
+    short one, named after it, in a folder of this user's own in the temporary folder."""
     if runtime := os.environ.get("XDG_RUNTIME_DIR"):
-        return Path(runtime) / f"bou-{MODEL}.sock"
-    return model_dir() / "server.sock"
+        path = Path(runtime) / f"bou-{MODEL}.sock"
+    else:
+        path = model_dir() / "server.sock"
+    if len(os.fsencode(path)) < SUN_PATH:
+        return path
+    return _short_dir() / f"{hashlib.sha256(os.fsencode(path)).hexdigest()[:16]}.sock"
+
+
+def _short_dir() -> Path:
+    return Path(tempfile.gettempdir()) / f"bou-{os.getuid()}"
+
+
+def _prepare(path: Path) -> None:
+    """Create the socket's folder. The short one is in a shared folder, so it must be this user's alone."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _check(path)
+
+
+def _check(path: Path) -> None:
+    if path.parent != _short_dir():
+        return
+    st = path.parent.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise OSError(f"{path.parent} is not private to this user")
 
 
 def _ask(path: Path, text: str) -> bytes:
@@ -130,8 +159,8 @@ def _ask(path: Path, text: str) -> bytes:
 
 def _start() -> None:
     """Start the model process, detached: it outlives the session that started it."""
-    path = socket_path()
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _prepare(socket_path())
+    model_dir().mkdir(parents=True, exist_ok=True)
     with (model_dir() / "server.log").open("ab") as log:
         # Through `spawn`, which exits at once: the process does not stay as a child of this one
         subprocess.run([sys.executable, "-m", "bou.semantic", "spawn"], stdin=subprocess.DEVNULL,
@@ -140,6 +169,7 @@ def _start() -> None:
 
 def serve(path: Path, idle: float = IDLE, model=None) -> None:
     """Answer each connection with the vector of the text it sends, until nobody asks for `idle` seconds."""
+    _prepare(path)
     with open(f"{path}.lock", "w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -172,6 +202,12 @@ def _shared(text: str) -> bytes | None:
     """The vector from the shared model process, starting it if needed. None if it is not available."""
     global _started
     path = socket_path()
+    try:
+        _check(path)  # never ask, nor start, a process in a folder someone else could have made
+    except FileNotFoundError:
+        pass  # not made yet
+    except OSError:
+        return None
     try:
         return _ask(path, text)
     except OSError:
