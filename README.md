@@ -127,6 +127,7 @@ The features are off until you turn them on; the sources are on until you turn t
 
 ```toml
 home = "~/.local/share/bou"           # the default
+machine = "laptop"                    # the name of raw/<agent>/<machine>; by default this computer's
 
 [sources]
 every = "1h"                          # how often to import and convert; the default
@@ -150,6 +151,10 @@ enabled = true
 [aliases]                             # projects whose folder has, or had, another name
 my-app = ["old-name", "prototype"]
 ```
+
+`machine` is only needed when the computer's name changes on its own, for example inside a container: each new
+name would copy everything again. By default it is the name set in the system's settings (`LocalHostName` on
+macOS, `/etc/hostname` on Linux), not the one the network gives it.
 
 Times are minutes, hours or days: `"30m"`, `"1h"`, `"7d"`, never less than ten minutes. A change applies
 the next time `bou` runs. `bou status` shows what is on, what is ready and when each part runs next.

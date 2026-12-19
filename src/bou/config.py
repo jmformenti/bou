@@ -3,8 +3,11 @@ import json
 import os
 import re
 import socket
+import subprocess
+import sys
 import tomllib
 from dataclasses import dataclass, field
+from functools import cache
 from datetime import timedelta
 from pathlib import Path
 
@@ -78,11 +81,36 @@ class Wiki:
     max_usd: float = 5  # per run
 
 
+HOSTNAME = Path("/etc/hostname")  # the static name on Linux
+
+
+@cache
+def machine_name() -> str:
+    """This computer's name, for raw/<agent>/<machine>: it must not change, or everything gets copied again.
+    macOS takes the host name from the network it is on (Mac.lan, a VPN's name…), so ask for the one set in its
+    settings; on Linux the static name, in case the current one came from DHCP."""
+    try:
+        if sys.platform == "darwin":
+            r = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                return f"{r.stdout.strip()}.local"
+        else:
+            for line in HOSTNAME.read_text().splitlines():
+                if (line := line.split("#")[0].strip()):
+                    return line
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return socket.gethostname()
+
+
+MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
 @dataclass
 class Config:
     home: Path
     folders: dict[str, list[Path]] = field(default_factory=dict)  # overrides of the default folders
-    machine: str = field(default_factory=socket.gethostname)
+    machine: str = field(default_factory=machine_name)
     every: timedelta = timedelta(hours=1)  # import and convert
     containers: bool = True
     skip: list[str] = field(default_factory=list)  # sessions opened in these folders stay out of text/
@@ -159,7 +187,7 @@ def _flag(section: dict, name: str, key: str, default: bool) -> bool:
     return value
 
 
-SECTIONS = {"home", "sources", "backup", "wiki", "semantic", "aliases"}
+SECTIONS = {"home", "machine", "sources", "backup", "wiki", "semantic", "aliases"}
 
 
 def read() -> dict:
@@ -206,6 +234,12 @@ def load(data: dict | None = None) -> Config:
     def other():
         if unknown := sorted(set(data) - SECTIONS):
             raise _Invalid(f"unknown {'section' if len(unknown) == 1 else 'sections'}: {', '.join(unknown)}")
+
+    def machine():
+        if "machine" in data:
+            if not isinstance(data["machine"], str) or not MACHINE.fullmatch(data["machine"]):
+                raise _Invalid(f"machine: not a valid name for a folder: {data['machine']!r}")
+            cfg.machine = data["machine"]
 
     def sources():
         sec = _table(data, "sources", {"every", "containers", "skip"} | set(AGENTS))
@@ -257,7 +291,7 @@ def load(data: dict | None = None) -> Config:
     def semantic():
         cfg.semantic = _flag(_table(data, "semantic", {"enabled"}), "semantic", "enabled", False)
 
-    for fn in (other, sources, aliases, backup, wiki, semantic):
+    for fn in (other, machine, sources, aliases, backup, wiki, semantic):
         part(fn)
     cfg.errors = [f"settings: {e}" for e in errors]
     return cfg

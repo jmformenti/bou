@@ -1,4 +1,6 @@
 """The settings file and `bou run`, with a fake clock."""
+import subprocess
+import sys
 from datetime import datetime, timedelta
 
 import pytest
@@ -207,3 +209,36 @@ def test_status(home, capsys):
     out = capsys.readouterr().out
     assert "Sources: every 1h, never done, next now" in out and "Backup: off" in out
     assert "Wiki: on, NOT READY: no projects" in out and "Search by meaning: off" in out
+
+
+@pytest.fixture
+def machine(monkeypatch, tmp_path):
+    """machine_name() with a fake system: returns a function that sets the platform and what it answers."""
+    monkeypatch.setattr(config.socket, "gethostname", lambda: "Mac.lan")
+    monkeypatch.setattr(config, "HOSTNAME", tmp_path / "hostname")
+
+    def fake(platform, scutil="", hostname=None):
+        config.machine_name.cache_clear()
+        monkeypatch.setattr(sys, "platform", platform)
+        monkeypatch.setattr(config.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0 if scutil else 1, scutil + "\n", ""))
+        if hostname is not None:
+            config.HOSTNAME.write_text(hostname)
+        return config.machine_name()
+
+    yield fake
+    config.machine_name.cache_clear()
+
+
+def test_machine_name_does_not_follow_the_network(machine):
+    assert machine("darwin", scutil="MacBook-Pro") == "MacBook-Pro.local"  # not Mac.lan
+    assert machine("linux", hostname="# static\nworkstation\n") == "workstation"
+    config.HOSTNAME.unlink()
+    assert machine("darwin") == machine("linux") == "Mac.lan"  # nothing better: the current name
+
+
+def test_machine_setting(home, machine):
+    machine("linux", hostname="workstation")
+    assert settings("").machine == "workstation"
+    assert settings('machine = "laptop"').machine == "laptop"
+    cfg = settings('machine = "a/b"')
+    assert cfg.machine == "workstation" and "machine: not a valid name" in cfg.errors[0]

@@ -24,6 +24,8 @@ source of truth. The CLI and the MCP server share the same search (`index.py`).
 
 - **Sources**: `raw/<agent>/<origin>/.source` notes which folder it is a copy of. `bou` writes it, and it
   decides where that folder is copied next time, whatever the order in `[sources.<agent>] folders`.
+  `<origin>` starts with the machine's name (`config.machine_name`): never the network's host name, which changes on
+  macOS with each network and would copy everything again.
 - **Claude Code**: one JSONL per session, one record per content block. What the person
   wrote is mixed with system notices: see `agents/claude.py:clean_user`.
 - **Codex**: the user's text follows `## My request for Codex:`; titles are in
