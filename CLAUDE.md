@@ -16,6 +16,16 @@
   public repository.
 - Before calling a change done: `uv run pytest`.
 
+## Releases
+
+A change is not delivered until it is released: merging to `main` publishes nothing. To release:
+
+1. A commit of its own, `chore: release X.Y.Z`, that only raises `version` in `pyproject.toml` and runs `uv lock`
+   (breaking changes raise the minor version while below 1.0).
+2. `git tag vX.Y.Z && git push origin main vX.Y.Z`. The `publish` workflow builds and tests it, then waits for the
+   person to approve the `pypi` environment on GitHub: never approve it yourself.
+3. Once approved, check that the version is on PyPI and that the GitHub release `vX.Y.Z` exists with its notes.
+
 ## Architecture
 
 `raw/` (copies of the agents' folders) and the folder sources → `text/` (Markdown) → `index.db` (SQLite FTS5). `wiki/` holds optional summaries
