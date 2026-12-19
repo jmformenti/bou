@@ -33,7 +33,7 @@ END = 151643  # <|endoftext|>: the model puts the meaning of the whole text in i
 MAX_TOKENS = 2048
 IDLE = 600  # seconds without searches until the model is freed
 WAIT = 20  # seconds to wait for a model process that is starting
-INSTALL = "uv tool install --editable '.[semantic]'"
+INSTALL = "uv tool install --reinstall 'bou-memory[semantic]'"
 
 _lock = threading.RLock()
 _model = None
