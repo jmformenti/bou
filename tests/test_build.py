@@ -339,3 +339,27 @@ def test_unreadable_conversations(cfg):
     for f in (ag / "a.pb", ag / "b.db", ag / "b.db-wal", cx / "rollout-1.jsonl", cx / "rollout-1.jsonl.zst", cx / "rollout-2.jsonl.zst"):
         f.touch()
     assert build.unreadable(cfg.raw) == {"antigravity": 1, "codex": 1}
+
+
+def steps_db(path, n, wal=False):
+    """A CLI conversation's .db with n steps; with wal, the steps are still in its WAL."""
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode = WAL" if wal else "PRAGMA journal_mode = DELETE")
+    db.execute("CREATE TABLE steps (idx integer PRIMARY KEY, step_payload blob)")
+    if wal:
+        db.commit()
+        db.execute("PRAGMA wal_autocheckpoint = 0")
+    db.executemany("INSERT INTO steps VALUES (?, x'00')", [(i,) for i in range(n)])
+    db.commit()
+    return db  # still open, or SQLite would fold the WAL into the file
+
+
+def test_empty_conversations_missing_from_summaries_are_not_unreadable(cfg):
+    ag = cfg.raw / "antigravity/other+antigravity-cli/conversations"
+    ag.mkdir(parents=True)
+    dbs = [steps_db(ag / "empty.db", 0), steps_db(ag / "used.db", 3), steps_db(ag / "in-wal.db", 2, wal=True)]
+    assert (ag / "in-wal.db-wal").stat().st_size > 0
+    assert antigravity.step_count(ag / "empty.db") == 0 and antigravity.step_count(ag / "in-wal.db") == 2
+    assert build.unreadable(cfg.raw) == {"antigravity": 2}
+    for db in dbs:
+        db.close()

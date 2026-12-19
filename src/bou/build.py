@@ -70,13 +70,20 @@ def unreadable(raw: Path) -> Counter:
         readable, info = {cid for cid, _ in antigravity.transcripts(root)}, antigravity.summaries(root)
         antigravity_files |= {f for f in root.glob("conversations/*")
                               if f.suffix not in (".pb", ".db-wal", ".db-shm") and f.stem not in readable
-                              and info.get(f.stem, antigravity.Summary()).steps != 0}  # 0: opened and never used
+                              and _steps(f, info) != 0}  # 0: opened and never used
+
     found = {
         antigravity.AGENT: antigravity_files,
         codex.AGENT: {f for f in (raw / codex.AGENT).glob("*/*sessions/**/rollout-*.jsonl.zst")
                       if not f.with_suffix("").exists()},
     }
     return Counter({agent: len(files) for agent, files in found.items() if files})
+
+
+def _steps(f: Path, info: dict) -> int:
+    """The CLI leaves the conversations opened and never used out of the summaries: count their steps."""
+    steps = info.get(f.stem, antigravity.Summary()).steps
+    return antigravity.step_count(f) if steps == -1 and f.suffix == ".db" else steps
 
 
 def _write(path: Path, text: str) -> None:

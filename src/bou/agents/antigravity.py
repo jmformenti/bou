@@ -213,20 +213,33 @@ class Summary:
     steps: int = -1  # unknown
 
 
+def _query(path: Path, sql: str) -> list[tuple] | None:
+    """Rows from a copy of a SQLite database, with its WAL; None if it cannot be read."""
+    with tempfile.TemporaryDirectory(prefix="bou-ag-") as t:  # SQLite would write next to the original
+        for name in (path.name, path.name + "-wal"):
+            if (path.parent / name).exists():
+                (Path(t) / name).write_bytes((path.parent / name).read_bytes())
+        try:
+            with closing(sqlite3.connect(Path(t) / path.name)) as db:
+                return db.execute(sql).fetchall()
+        except sqlite3.DatabaseError:
+            return None
+
+
+def step_count(conversation: Path) -> int:
+    """Steps in a conversation's .db, for those missing from the summaries; -1 if it cannot be read."""
+    rows = _query(conversation, "SELECT count(*) FROM steps")
+    return rows[0][0] if rows else -1
+
+
 def summaries(root: Path) -> dict[str, Summary]:
     """Title and folder of each conversation: the transcripts do not have them."""
     if not (root / SUMMARIES).exists():
         return {}
-    with tempfile.TemporaryDirectory(prefix="bou-ag-") as t:  # SQLite would write next to the original
-        for name in (SUMMARIES, SUMMARIES + "-wal"):
-            if (root / name).exists():
-                (Path(t) / name).write_bytes((root / name).read_bytes())
-        try:
-            with closing(sqlite3.connect(Path(t) / SUMMARIES)) as db:
-                rows = db.execute("SELECT conversation_id, title, workspace_uris, parent_conversation_id, step_count"
-                                  " FROM conversation_summaries").fetchall()
-        except sqlite3.DatabaseError:
-            return {}  # copied while it was being written: the next import fixes it
+    rows = _query(root / SUMMARIES, "SELECT conversation_id, title, workspace_uris, parent_conversation_id, step_count"
+                                    " FROM conversation_summaries")
+    if rows is None:
+        return {}  # copied while it was being written: the next import fixes it
     out = {}
     for cid, title, uris, parent, steps in rows:
         try:
