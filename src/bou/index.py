@@ -1,4 +1,4 @@
-"""Search over text/, notes/ and wiki/: full text (SQLite FTS5) and, optionally, by meaning. index.db is disposable."""
+"""Search over text/ (conversations and folder documents), notes/ and wiki/: full text (SQLite FTS5) and, optionally, by meaning. index.db is disposable."""
 import json
 import re
 import sqlite3
@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import semantic
-from .config import BouError, Config, tilde
+from .config import BouError, Config
 
 SCHEMA_VERSION = 4
 WIKI_SKIP = ("AGENTS.md", "log.md")  # rules and log: nothing to search for
@@ -136,7 +136,7 @@ def update(cfg: Config) -> int:
                 heading = re.search(r"^# (.+)$", text, re.M)
                 title = meta.get("title") or (heading[1] if heading else f.stem)
                 date = meta.get("date") or datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds")
-                ref = name.removesuffix(".md") if own else meta.get("session_id", f.stem)[-8:]
+                ref = name.removesuffix(".md") if own else meta.get("ref") or meta.get("session_id", f.stem)[-8:]
                 # wiki/<project>/page.md
                 project = name.split("/")[1] if own == "wiki" and name.count("/") > 1 else meta.get("project", "")
                 doc = db.execute(
@@ -170,15 +170,9 @@ def parse_query(query: str) -> tuple[list[str], list[str]]:
     return [f'"{p}"' for p in phrases], terms
 
 
-def in_project(cfg: Config, project: str, path: str, title: str, file: str) -> bool:
-    """Any part of the path or file name or, if the project is in [aliases], whole names only:
-    a folder called like the project or one of its aliases, or the project's name as a word in the title."""
-    project = project.lower()
-    if project not in cfg.aliases:
-        return project in f"{path} {file}".lower()
-    folders = path.lower().split("/")
-    return (project in folders or any(a in folders for a in cfg.aliases[project])
-            or mentions(project, f"{title} {file.split('/')[-1]}"))
+def in_project(cfg: Config, project: str, path: str) -> bool:
+    """A conversation opened in, or a document kept in, one of the project's paths."""
+    return cfg.projects[project].has(path)
 
 
 def mentions(name: str, text: str) -> bool:
@@ -189,22 +183,12 @@ def connect(cfg: Config) -> sqlite3.Connection:
     if not cfg.db.exists():
         raise BouError("There is no index yet. Run: bou build")
     db = _connect(cfg.db)
-    db.create_function("in_project", 4, lambda *a: in_project(cfg, *a), deterministic=True)
+    db.create_function("in_project", 2, lambda *a: in_project(cfg, *a), deterministic=True)
     return db
 
 
 def _hit(r: sqlite3.Row, line: int, snippet: str) -> Hit:
     return Hit(r["ref"], r["title"], r["agent"], r["date"], r["updated"], r["project"], bool(r["partial"]), line, snippet, r["file"], r["source"])
-
-
-def _source(cfg: Config, source: str) -> str:
-    """The source as it is saved: the shell may have expanded ~. A wrong one is an error, not an empty result."""
-    with closing(connect(cfg)) as db:
-        known = sorted(r[0] for r in db.execute("SELECT DISTINCT source FROM docs WHERE source != ''"))
-    for s in (source.rstrip("/"), tilde(source)):
-        if s in known:
-            return s
-    raise BouError(f"No conversations from {source}. Sources: {', '.join(known) or 'none'}")
 
 
 def search(cfg: Config, query: str, project: str = "", agent: str = "", since: str = "", limit: int = 10,
@@ -218,14 +202,19 @@ def search(cfg: Config, query: str, project: str = "", agent: str = "", since: s
     match = f"({' AND '.join(phrases)}) AND ({anything})" if phrases else anything
     where, args = ["d.agent != 'wiki'" if listing and not agent else "1"], []
     if project:
-        where.append("in_project(?, d.project, d.title, d.file)")
-        args.append(project)
+        cfg.project(project)  # an unknown name is an error, not an empty result
+        # Notes have no path: the project they were saved with or, without one, the project they mention
+        where.append("""(CASE d.agent WHEN 'wiki' THEN d.project = ?
+                                  WHEN 'notes' THEN d.project = ? OR (d.project = '' AND d.id IN
+                                      (SELECT c.doc FROM chunks c JOIN fts ON fts.rowid = c.id WHERE fts MATCH ?))
+                                  ELSE in_project(?, d.project) END)""")
+        args += [project, project, f'"{project}"', project]
     if agent:
         where.append("instr(d.agent, lower(?)) > 0")
         args.append(agent)
     if source:
         where.append("d.source = ?")
-        args.append(_source(cfg, source))
+        args.append(cfg.source(source).where)
     if since:
         where.append("d.updated >= ?")  # also the ones that started earlier and went on
         args.append(since)
@@ -313,7 +302,7 @@ def format_hits(cfg: Config, hits: list[Hit], listing_limit: int = 0) -> str:
         out.append("No results.")
     for h in hits:
         extra = " · prompts only" if h.partial else ""
-        agent = h.agent + (f" ({h.source})" if h.source else "")
+        agent = h.agent + (f" ({cfg.source_name(h.source)})" if h.source else "")
         days = h.date[:10] + (f" → {h.updated[:10]}" if h.updated[:10] > h.date[:10] else "")
         where = f" · line {h.line}\n  {h.snippet}" if h.snippet else ""
         out.append(f"[{h.id}] {h.title}\n  {days} · {agent} · {h.project or h.file}{extra}{where}")
@@ -323,4 +312,5 @@ def format_hits(cfg: Config, hits: list[Hit], listing_limit: int = 0) -> str:
 
 
 def as_json(cfg: Config, hits: list[Hit]) -> str:
-    return json.dumps({"warning": stale_warning(cfg) or None, "results": [asdict(h) for h in hits]}, ensure_ascii=False, indent=1)
+    results = [asdict(h) | {"source": cfg.source_name(h.source)} if h.source else asdict(h) for h in hits]
+    return json.dumps({"warning": stale_warning(cfg) or None, "results": results}, ensure_ascii=False, indent=1)

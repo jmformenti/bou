@@ -24,8 +24,9 @@ def settings(text):
 
 def test_defaults(home):
     cfg = settings("")
-    assert (cfg.every, cfg.containers, cfg.skip, cfg.errors) == (timedelta(hours=1), True, [], [])
+    assert (cfg.every, cfg.sources, cfg.projects, cfg.errors) == (timedelta(hours=1), {}, {}, [])  # nothing implicit
     assert cfg.backup is None and cfg.wiki_settings is None and not cfg.semantic
+    assert "Run: bou init" in health.warning(cfg)
 
 
 def test_everything(home, monkeypatch, tmp_path):
@@ -34,37 +35,46 @@ def test_everything(home, monkeypatch, tmp_path):
 home = "{home}"
 [sources]
 every = "30m"
-containers = false
-skip = ["*/eval/*"]
 [sources.codex]
-folders = ["~/.codex", "~/.codex-work"]
+type = "codex"
+path = "~/.codex"
+ignore = ["~/projects/*/eval"]
+[sources.work]
+type = "codex"
+path = "~/.codex-work"
+[sources.docs]
+type = "folder"
+path = "~/docs"
+[projects.shop]
+paths = ["~/shop", "/workspaces/shop"]
+wiki = true
+[projects.web]
+paths = ["~/web"]
 [backup]
 enabled = true
 every = "12h"
 repo = "{tmp_path / 'repo'}"
 [wiki]
-enabled = true
 update = "3d"
-projects = ["shop", "web"]
-[wiki.code]
-shop = "~/shop"
 [semantic]
 enabled = true
-[aliases]
-shop = ["Old-Shop"]
 ''')
     assert cfg.errors == []
-    assert (cfg.every, cfg.containers, cfg.skip) == (timedelta(minutes=30), False, ["*/eval/*"])
-    assert len(cfg.folders["codex"]) == 2 and cfg.backup.every == timedelta(hours=12)
+    assert cfg.every == timedelta(minutes=30) and list(cfg.sources) == ["codex", "work", "docs"]
+    codex = cfg.sources["codex"]
+    assert (codex.type, codex.where, codex.ignore) == ("codex", "~/.codex", (str(config.Path.home() / "projects/*/eval"),))
+    assert cfg.projects["shop"].has("/workspaces/shop/api") and not cfg.projects["web"].wiki
     w = cfg.wiki_settings
-    assert w.projects == ("shop", "web") and w.update == timedelta(days=3) and w.tidy == timedelta(days=30)
-    assert "shop" in w.code and cfg.semantic and cfg.aliases == {"shop": ["old-shop"]}
+    assert w.projects == ("shop",) and w.update == timedelta(days=3) and w.tidy == timedelta(days=30)
+    assert cfg.backup.every == timedelta(hours=12) and cfg.semantic
 
 
 @pytest.mark.parametrize("text, what", [
-    ("[wiki]\nenabled = true\nupdat = \"7d\"\nprojects = [\"a\"]", "wiki_settings"),
-    ("[wiki]\nenabled = true\nupdate = \"5\"\nprojects = [\"a\"]", "wiki_settings"),
-    ("[wiki]\nenabled = true\nprojects = [\"a\"]\n[wiki.code]\nb = \"~/b\"", "wiki_settings"),
+    ("[projects.a]\npaths = [\"/a\"]\nwiki = true\n[wiki]\nupdat = \"7d\"", "wiki_settings"),
+    ("[projects.a]\npaths = [\"/a\"]\nwiki = true\n[wiki]\nupdate = \"5\"", "wiki_settings"),
+    ("[projects.a]\npaths = [\"/a\"]\nwiki = \"yes\"", "projects"),
+    ("[projects.a]\npaths = []", "projects"),
+    ("[projects.a]\npaths = [\"/a/**\"]", "projects"),
     ("[semantic]\nenable = true", "semantic"),
     ("[semantic]\nenabled = \"yes\"", "semantic"),
 ])
@@ -75,8 +85,8 @@ def test_a_mistake_turns_off_only_its_feature(home, text, what):
 
 
 def test_old_or_unknown_sections_do_not_stop_the_import(home):
-    cfg = settings('[projects]\nshop = ["x"]\n[folders]\ncodex = ["~/c"]')
-    assert cfg.errors == ["settings: unknown sections: folders, projects"] and cfg.folders == {}
+    cfg = settings('[aliases]\nshop = ["x"]\n[folders]\ncodex = ["~/c"]\n[sources.c]\ntype = "codex"\npath = "~/c"')
+    assert cfg.errors == ["settings: unknown sections: aliases, folders"] and list(cfg.sources) == ["c"]
 
 
 def test_unreadable_file_keeps_the_import(home, monkeypatch, tmp_path):
@@ -198,17 +208,20 @@ def test_busy_is_quiet(jobs, monkeypatch):
 
 def test_one_line_for_several_problems(home):
     cfg = settings("[semantic]\nenable = true\n[nonsense]\n")
-    assert health.warning(cfg).startswith("⚠ 3 problems: settings, import. See: bou status")
+    assert health.warning(cfg).startswith("⚠ 3 problems: settings, sources. See: bou status")
 
 
-def test_status(home, capsys):
-    settings("[wiki]\nenabled = true\n")
+def test_status(home, capsys, tmp_path):
+    (tmp_path / "docs").mkdir()
+    settings(f'[sources.docs]\ntype = "folder"\npath = "{tmp_path / "docs"}"\n[sources.gone]\ntype = "codex"\npath = "/nowhere"\n'
+             '[projects.x]\npaths = ["/x"]\nwiki = true\n')
     (home / "text").mkdir()
     (home / "notes").mkdir()
     assert cli.main(["status"]) == 0
     out = capsys.readouterr().out
     assert "Sources: every 1h, never done, next now" in out and "Backup: off" in out
-    assert "Wiki: on, NOT READY: no projects" in out and "Search by meaning: off" in out
+    assert f"  docs (folder, {tmp_path / 'docs'}): 0 documents\n" in out and "gone (codex, /nowhere): 0 conversations · NOT FOUND" in out
+    assert "Wiki: off" not in out and "Search by meaning: off" in out
 
 
 @pytest.fixture

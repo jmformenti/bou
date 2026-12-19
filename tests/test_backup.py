@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from bou import backup, index
-from bou.config import Backup, BouError, Config
+from bou.config import Backup, BouError, Config, Source
 
 pytestmark = pytest.mark.skipif(not shutil.which("restic"), reason="restic is not installed")
 
@@ -20,7 +20,7 @@ def cfg(tmp_path, monkeypatch):
     (home / "raw/a.jsonl").write_text("needle\n")
     (home / "raw/skip/b.png").write_text("image")
     (tmp_path / "pw").write_text("correct horse")
-    return Config(home, backup=Backup(tmp_path / "repo", tmp_path / "pw", ("raw/skip",)))
+    return Config(home, {"docs": Source("docs", "folder", tmp_path)}, backup=Backup(tmp_path / "repo", tmp_path / "pw", ("raw/skip",)))
 
 
 def test_restore_from_a_clone(cfg, tmp_path):

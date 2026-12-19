@@ -7,12 +7,13 @@ import sqlite3
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from bou import build, index, notes
 from bou.agents import antigravity, claude
-from bou.config import BouError, Config
+from bou.config import BouError, Config, Project, Source, pattern
 from bou.conversation import render, tool_error
 from bou.secrets import redact
 
@@ -57,7 +58,11 @@ def claude_rows():
 def cfg(tmp_path):
     for d in ("raw", "text", "notes/inbox"):
         (tmp_path / d).mkdir(parents=True)
-    c = Config(tmp_path)
+    for d in (".claude", ".codex"):
+        (tmp_path / d).mkdir()
+    c = Config(tmp_path, sources={"claude": Source("claude", "claude-code", tmp_path / ".claude"),
+                                  "codex": Source("codex", "codex", tmp_path / ".codex")},
+               projects={"my-app": Project("my-app", ("/p/my-app", "/p/*/my-app")), "shop": Project("shop", ("/shop",))})
     c.save_state({"import_ok_at": datetime.now().isoformat()})
     jl(c.raw / f"claude-code/pc/projects/p/{SID}.jsonl", claude_rows())
     jl(c.raw / "claude-code/pc/history.jsonl", [
@@ -229,7 +234,8 @@ def test_search(cfg):
     assert ids("autenticacio") == ids("AUTENTICACIÓ") == ids("autentic") == ["aaaabbbb"]
     assert ids("autenticación") == ["aaaabbbb"]  # other languages share the beginning of the word
     assert ids('"Target page closed"') == ["aaaabbbb"]
-    assert ids("duplicat", project="codex") == ["deadbeef"]
+    assert ids("duplicat", project="my-app") == ["deadbeef"]
+    assert ids("autenticacio", project="shop") == []
     assert ids("duplicat", agent="claude") == []
     assert ids("autenticacio", since="2027-01-01") == []
     assert ids('què fa? (AND "" * -') is not None  # FTS5 syntax does not leak through
@@ -248,26 +254,48 @@ def test_source(cfg):
     build.run(cfg)
     index.update(cfg)
     assert 'source: "~/.claude"' in one(cfg, "claude-code/*99999999.md")[1]  # from history.jsonl
+    home = os.path.expanduser("~")
+    cfg.sources = {"claude": Source("claude", "claude-code", Path(home, ".claude")),
+                   "work": Source("work", "claude-code", Path(home, ".claude-work"))}
     for query in ("autenticacio", ""):
         ids = lambda s: {h.id for h in index.search(cfg, query, source=s)} - {"99999999"}
         assert ids("") >= {"aaaabbbb", "ccccdddd"}
-        assert ids("~/.claude") == ids(os.path.expanduser("~/.claude/")) == {"aaaabbbb"}
-        assert ids("~/.claude-work") == {"ccccdddd"}
-    with pytest.raises(BouError, match="~/.claude, ~/.claude-work"):
-        index.search(cfg, "", source="~/.claud")
-    assert "claude-code (~/.claude-work) ·" in index.format_hits(cfg, index.search(cfg, "autenticacio", source="~/.claude-work"))
+        assert ids("claude") == {"aaaabbbb"} and ids("work") == {"ccccdddd"}
+    with pytest.raises(BouError, match="Sources: claude, work"):
+        index.search(cfg, "", source="~/.claude")  # names, not folders
+    assert "claude-code (work) ·" in index.format_hits(cfg, index.search(cfg, "autenticacio", source="work"))
+    del cfg.sources["work"]  # renamed or removed: shown by its folder
+    assert "claude-code (~/.claude-work) ·" in index.format_hits(cfg, index.search(cfg, "autenticacio"))
 
 
-def test_project_aliases(cfg):
-    for ref, path, title in (("aaaa1111", "/p/old-name", "One"), ("bbbb2222", "/p/api/web", "Two"), ("cccc3333", "/p/infra", "Errors in API"),
-                             ("dddd4444", "/p/x", "Rapid fixes"), ("eeee5555", "/p/old-name-2", "Five")):
-        (cfg.text / f"{ref}.md").write_text(f'---\ntitle: "{title}"\nsession_id: "{ref}"\nproject: "{path}"\n---\n\nhello\n')
+def test_projects(cfg):
+    for ref, path in (("aaaa1111", "/p/old-name"), ("bbbb2222", "/p/api/web"), ("cccc3333", "/q/api"),
+                      ("dddd4444", "/p/api-v2"), ("eeee5555", "/p/old-name/.claude/worktrees/x"), ("ffff6666", "/workspaces/api")):
+        (cfg.text / f"{ref}.md").write_text(f'---\ntitle: "{ref}"\nsession_id: "{ref}"\nproject: "{path}"\n---\n\nhello\n')
+    cfg.projects = {"api": Project("api", tuple(map(pattern, ["/p/api", "/p/old-name", "/*/api", "/workspaces/api"]))),
+                    "web": Project("web", (pattern("/p/api/web"),))}
     index.update(cfg)
     ids = lambda p: sorted(h.id for h in index.search(cfg, "hello", project=p))
-    assert ids("web") == ["bbbb2222"] and ids("old") == ["aaaa1111", "eeee5555"]
-    cfg.aliases = {"api": ["old-name"]}
-    assert ids("API") == ["aaaa1111", "bbbb2222", "cccc3333"]
-    assert ids("old") == ["aaaa1111", "eeee5555"]  # not listed: any part of the path, as always
+    assert ids("api") == ["aaaa1111", "bbbb2222", "cccc3333", "eeee5555", "ffff6666"]  # not /p/api-v2: whole names
+    assert ids("web") == ["bbbb2222"]  # projects may overlap
+    with pytest.raises(BouError, match="Projects: api, web"):
+        index.search(cfg, "hello", project="ap")  # a name, not a part of the path
+
+
+@pytest.mark.parametrize("text, path, expected", [
+    ("/p/x", "/p/x", True), ("/p/x", "/p/x/y/z", True), ("/p/x", "/p/xy", False), ("/p/x", "/p", False),
+    ("/p/*/x", "/p/a/x/b", True), ("/p/*/x", "/p/a/b/x", False), ("/p/x*", "/p/xy", True), ("/p/x", "p/x", False),
+])
+def test_path_patterns(text, path, expected):
+    from bou.config import matches
+    assert matches(pattern(text), path) is expected
+
+
+@pytest.mark.parametrize("bad", ["p/x", "/p/**/x"])
+def test_bad_path_patterns(bad):
+    from bou.config import _Invalid
+    with pytest.raises(_Invalid):
+        pattern(bad)
 
 
 def test_list_without_query(cfg):
@@ -363,3 +391,54 @@ def test_empty_conversations_missing_from_summaries_are_not_unreadable(cfg):
     assert build.unreadable(cfg.raw) == {"antigravity": 2}
     for db in dbs:
         db.close()
+
+
+def test_folder_documents(cfg, tmp_path):
+    docs = tmp_path / "docs"
+    for name, body in (("a.md", f"---\ntitle: Títol A\n---\n\nla clau és token: {JWT}\n"), ("sub/b.txt", "plain text bravo\n"),
+                       (".hidden/c.md", "bravo"), ("drafts/d.md", "bravo"), ("e.png", "bravo"), (".f.md", "bravo")):
+        (docs / name).parent.mkdir(parents=True, exist_ok=True)
+        (docs / name).write_text(body)
+    (docs / "big.md").write_text("bravo " * 200_000)
+    cfg.sources["docs"] = Source("docs", "folder", docs, (pattern(str(docs / "drafts")),))
+    cfg.projects["shop"] = Project("shop", (pattern(str(docs / "sub")),))
+    assert build.run(cfg)[1] == []
+    assert sorted(str(f.relative_to(cfg.text)) for f in (cfg.text / "folder").rglob("*.md")) == ["folder/docs/a.md", "folder/docs/sub/b.txt.md"]
+    assert JWT not in (cfg.text / "folder/docs/a.md").read_text()
+    index.update(cfg)
+    (hit,) = index.search(cfg, "bravo")
+    assert (hit.id, hit.agent, hit.title) == ("docs/sub/b", "folder", "b")
+    assert "plain text bravo" in index.show(cfg, "docs/sub/b") and index.search(cfg, "Títol")[0].id == "docs/a"
+    assert [h.id for h in index.search(cfg, "", project="shop")] == ["docs/sub/b"]
+    assert {h.id for h in index.search(cfg, "", source="docs")} == {"docs/a", "docs/sub/b"}
+    assert "folder (docs) ·" in index.format_hits(cfg, [hit])
+
+    (docs / "a.md").unlink()  # deleted: gone from the search
+    build.run(cfg)
+    assert not (cfg.text / "folder/docs/a.md").exists()
+    docs.rename(tmp_path / "unmounted")  # the whole folder missing: kept
+    build.run(cfg)
+    assert (cfg.text / "folder/docs/sub/b.txt.md").exists()
+    del cfg.sources["docs"]  # out of the settings: gone, folders too
+    build.run(cfg)
+    assert not (cfg.text / "folder/docs").exists()
+
+
+def test_notes_and_projects(cfg):
+    build.run(cfg)
+    notes.add(cfg, "about payments", "Pay", project="shop")
+    notes.add(cfg, "the shop needs a refund flow", "Refunds")
+    notes.add(cfg, "nothing to do with it", "Other")
+    with pytest.raises(BouError, match="Projects: my-app, shop"):
+        notes.add(cfg, "lost?", "Typo", project="shp")
+    assert len(list(cfg.notes.rglob("*.md"))) == 3  # nothing saved
+    assert sorted(h.title for h in index.search(cfg, "", project="shop")) == ["Pay", "Refunds"]
+
+
+def test_copies_in_the_new_layout(cfg):
+    other = "33333333-2222-3333-4444-5555eeeeffff"
+    root = cfg.raw / "claude-code/laptop/home/me/.claude-work"
+    jl(root / f"projects/p/{other}.jsonl", claude_rows())
+    (root / ".source").write_text("/home/me/.claude-work\n")
+    build.run(cfg)
+    assert 'source: "/home/me/.claude-work"' in one(cfg, "claude-code/*eeeeffff.md")[1]

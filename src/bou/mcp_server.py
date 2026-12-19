@@ -4,8 +4,9 @@ from mcp.server import MCPServer
 from . import config, index, notes, semantic
 
 INSTRUCTIONS = """\
-The user's permanent memory: every past conversation with coding agents (Claude Code, Codex, Antigravity, Copilot, OpenCode) across all \
-projects, plus their own notes and a wiki that summarizes some projects.
+The user's permanent memory: their past conversations with coding agents (Claude Code, Codex, Antigravity, Copilot, OpenCode), \
+folders of their documents, their own notes and a wiki that summarizes some projects. Projects are named in the user's settings: \
+search tells which ones exist if you pass a name that is not one.
 
 Search it when there may be a precedent:
 - the user asks for it or mentions earlier work ("how did we do…", "the other day…");
@@ -49,14 +50,14 @@ server = MCPServer("bou", instructions=_instructions())
 
 @server.tool()
 def search(query: str = "", project: str = "", agent: str = "", since: str = "", limit: int = 8, source: str = "") -> str:
-    """Search the user's past conversations, notes and wiki.
+    """Search the user's past conversations, documents, notes and wiki.
 
-    query: keywords; "in quotes" for an exact phrase. Empty: list every conversation that passes the filters, latest first.
-    project: text the project path must contain (e.g. "my-app"), or the name of a project. Empty: all.
-    agent: claude-code, codex, antigravity, copilot, opencode, notes or wiki. Empty: all.
-    since: only conversations active on or after this day, YYYY-MM-DD.
+    query: keywords; "in quotes" for an exact phrase. Empty: list everything that passes the filters, latest first.
+    project: the name of a project (e.g. "my-app"). Empty: all, including what belongs to no project.
+    agent: claude-code, codex, antigravity, copilot, opencode, folder (documents), notes or wiki. Empty: all.
+    since: only what was active on or after this day, YYYY-MM-DD.
     limit: 30 at most; 200 when listing.
-    source: the agent's folder it was copied from, as shown in brackets after the agent (e.g. "~/.claude"). Empty: all.
+    source: the name of a source, as shown in brackets after the agent (e.g. "claude"). Empty: all.
     """
     cfg = config.load()
     listing = not query.strip()
@@ -66,7 +67,7 @@ def search(query: str = "", project: str = "", agent: str = "", since: str = "",
 
 @server.tool()
 def show(id: str, start: int = 1, lines: int = 200) -> str:
-    """Read a conversation, note or wiki page by the id that search returns.
+    """Read a conversation, document, note or wiki page by the id that search returns.
 
     start: first line (search tells which line the snippet is on).
     lines: how many lines (500 at most).
@@ -75,10 +76,13 @@ def show(id: str, start: int = 1, lines: int = 200) -> str:
 
 
 @server.tool()
-def remember(text: str, title: str = "") -> str:
-    """Save a permanent note. Only when the user explicitly asks for it."""
+def remember(text: str, title: str = "", project: str = "") -> str:
+    """Save a permanent note. Only when the user explicitly asks for it.
+
+    project: the name of the project it is about, if any. An unknown name is an error and nothing is saved.
+    """
     cfg = config.load()
-    return f"Saved to {notes.add(cfg, text, title, 'agent').relative_to(cfg.home)}"
+    return f"Saved to {notes.add(cfg, text, title, 'agent', project).relative_to(cfg.home)}"
 
 
 def main() -> None:

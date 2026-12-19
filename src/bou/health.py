@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta
 
 from . import backup, semantic, wiki
-from .config import Config
+from .config import NO_SOURCES, Config
 
 STALE = timedelta(hours=24)
 
@@ -15,8 +15,11 @@ def problems(cfg: Config) -> list[tuple[str, str]]:
     """(short name, what to do)."""
     state, out = cfg.load_state(), []
     out += [("settings", e) for e in cfg.errors]
+    out += [("sources", f"Source {s.name}: {s.where} not found") for s in cfg.sources.values() if not s.path.is_dir()]
     ok = state.get("import_ok_at")
-    if errors := state.get("import", {}).get("errors", []) + state.get("build", {}).get("errors", []):
+    if not cfg.sources:
+        out.append(("sources", NO_SOURCES[0].upper() + NO_SOURCES[1:]))
+    elif errors := state.get("import", {}).get("errors", []) + state.get("build", {}).get("errors", []):
         out.append(("import", f"The last import failed ({len(errors)} errors). Last successful import: {ok or 'never'}"))
     elif _since(ok) > STALE:
         out.append(("import", f"The memory has not been updated since {ok or 'never'}. Run: bou run"))

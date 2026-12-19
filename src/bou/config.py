@@ -1,4 +1,4 @@
-"""Where the data lives and where each agent's conversations come from."""
+"""Where the data lives, where it comes from (sources) and how it is grouped (projects)."""
 import json
 import os
 import re
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from functools import cache
 from datetime import timedelta
 from pathlib import Path
@@ -19,7 +20,7 @@ class BouError(Exception):
 @dataclass(frozen=True)
 class AgentSpec:
     name: str
-    dirs: tuple[str, ...]  # relative to the home folder
+    dirs: tuple[str, ...]  # where it usually keeps its data, relative to the home folder: what `bou init` looks for
     paths: tuple[str, ...]  # what gets copied; everything else (credentials included) is ignored
     skip: tuple[str, ...] = ()  # file suffixes to leave out
 
@@ -75,7 +76,6 @@ class Backup:
 @dataclass(frozen=True)
 class Wiki:
     projects: tuple[str, ...]
-    code: dict[str, Path] = field(default_factory=dict)  # project -> its git repository
     update: timedelta = timedelta(days=7)
     tidy: timedelta = timedelta(days=30)
     max_usd: float = 5  # per run
@@ -104,17 +104,62 @@ def machine_name() -> str:
 
 
 MACHINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+FOLDER = "folder"  # the type of a source that is a folder of Markdown or text
+TYPES = (*AGENTS, FOLDER)
+RESERVED = {"notes", "wiki", FOLDER}  # they would clash with ids and with the type
+NO_SOURCES = "there are no sources in the settings. Run: bou init"
+
+
+@dataclass(frozen=True)
+class Source:
+    name: str
+    type: str  # an agent's name, or FOLDER
+    path: Path
+    ignore: tuple[str, ...] = ()  # path patterns: conversations opened there, or documents in there, are not searchable
+
+    @property
+    def where(self) -> str:
+        """How the index saves it."""
+        return tilde(self.path)
+
+    def ignores(self, path: str) -> bool:
+        return any(matches(p, path) for p in self.ignore)
+
+
+@dataclass(frozen=True)
+class Project:
+    name: str
+    paths: tuple[str, ...]  # path patterns
+    wiki: bool = False
+
+    def has(self, path: str) -> bool:
+        return any(matches(p, path) for p in self.paths)
+
+
+def pattern(text: str, where: str = "") -> str:
+    """A path pattern as written in the settings: absolute (~ allowed), `*` for one whole folder level or part of a name."""
+    where = f"{where}: " if where else ""
+    if "**" in text:
+        raise _Invalid(f"{where}{text!r}: ** is not allowed; * stands for one folder level")
+    expanded = os.path.expanduser(text)
+    if not expanded.startswith("/"):
+        raise _Invalid(f"{where}{text!r} is not an absolute path")
+    return os.path.normpath(expanded)
+
+
+def matches(pattern: str, path: str) -> bool:
+    """`path` is the folder of the pattern or inside it, by whole folder names."""
+    want, have = pattern.strip("/").split("/"), path.rstrip("/").lstrip("/").split("/")
+    return bool(path.startswith("/")) and len(have) >= len(want) and all(fnmatchcase(h, w) for h, w in zip(have, want))
 
 
 @dataclass
 class Config:
     home: Path
-    folders: dict[str, list[Path]] = field(default_factory=dict)  # overrides of the default folders
+    sources: dict[str, Source] = field(default_factory=dict)
+    projects: dict[str, Project] = field(default_factory=dict)
     machine: str = field(default_factory=machine_name)
     every: timedelta = timedelta(hours=1)  # import and convert
-    containers: bool = True
-    skip: list[str] = field(default_factory=list)  # sessions opened in these folders stay out of text/
-    aliases: dict[str, list[str]] = field(default_factory=dict)  # project -> other folder names it goes by
     backup: Backup | None = None
     wiki_settings: Wiki | None = None  # `wiki` is the folder
     semantic: bool = False
@@ -129,8 +174,22 @@ class Config:
     state_file = property(lambda s: s.home / "state.json")
     log = property(lambda s: s.home / "bou.log")
 
-    def agent_dirs(self, agent: str) -> list[Path]:
-        return self.folders.get(agent) or [Path.home() / d for d in AGENTS[agent].dirs]
+    def of_type(self, kind: str) -> list[Source]:
+        return [s for s in self.sources.values() if s.type == kind]
+
+    def source_name(self, where: str) -> str:
+        """The name of the source the index saved as `where`; `where` itself if no source has that path any more."""
+        return next((s.name for s in self.sources.values() if s.where == where), where)
+
+    def source(self, name: str) -> Source:
+        if name not in self.sources:
+            raise BouError(f"No source called {name!r}. Sources: {', '.join(self.sources) or 'none'}")
+        return self.sources[name]
+
+    def project(self, name: str) -> Project:
+        if name not in self.projects:
+            raise BouError(f"No project called {name!r}. Projects: {', '.join(self.projects) or 'none'}")
+        return self.projects[name]
 
     def load_state(self) -> dict:
         try:
@@ -171,6 +230,11 @@ def _strings(value, what: str) -> list[str]:
     return value
 
 
+def _name(name: str, label: str) -> None:
+    if not PROJECT.fullmatch(name) or name.startswith(".") or name in RESERVED:
+        raise _Invalid(f"[{label}]: not a valid name (letters, digits, '.', '-' and '_'; not {', '.join(sorted(RESERVED))})")
+
+
 def _table(data: dict, name: str, keys: set[str], label: str = "") -> dict:
     value, label = data.get(name, {}), label or name
     if not isinstance(value, dict):
@@ -187,7 +251,7 @@ def _flag(section: dict, name: str, key: str, default: bool) -> bool:
     return value
 
 
-SECTIONS = {"home", "machine", "sources", "backup", "wiki", "semantic", "aliases"}
+SECTIONS = {"home", "machine", "sources", "projects", "backup", "wiki", "semantic"}
 
 
 def read() -> dict:
@@ -242,21 +306,46 @@ def load(data: dict | None = None) -> Config:
             cfg.machine = data["machine"]
 
     def sources():
-        sec = _table(data, "sources", {"every", "containers", "skip"} | set(AGENTS))
+        sec = data.get("sources", {})
+        if not isinstance(sec, dict):
+            raise _Invalid("sources must be a section: [sources]")
+        for name, value in sec.items():
+            if isinstance(value, dict):
+                part(lambda name=name: source(name, sec))
         if "every" in sec:
             cfg.every = duration(sec["every"])
-        cfg.containers = _flag(sec, "sources", "containers", True)
-        cfg.skip = _strings(sec.get("skip", []), "[sources] skip")
-        for agent in AGENTS:
-            if agent in sec:
-                folders = _table(sec, agent, {"folders"}, f"sources.{agent}").get("folders", [])
-                cfg.folders[agent] = [Path(p).expanduser() for p in _strings(folders, f"[sources.{agent}] folders")]
+        if unknown := sorted(k for k, v in sec.items() if not isinstance(v, dict) and k != "every"):
+            raise _Invalid(f"unknown {'key' if len(unknown) == 1 else 'keys'} in [sources]: {', '.join(unknown)}")
 
-    def aliases():
-        sec = data.get("aliases", {})
+    def source(name: str, sec: dict):
+        label = f"sources.{name}"
+        _name(name, label)
+        value = _table(sec, name, {"type", "path", "ignore"}, label)
+        if value.get("type") not in TYPES:
+            raise _Invalid(f"[{label}] needs type, one of: {', '.join(TYPES)}")
+        if not isinstance(value.get("path"), str):
+            raise _Invalid(f'[{label}] needs path: the folder, e.g. path = "~/.claude"')
+        path = Path(os.path.abspath(Path(value["path"]).expanduser()))
+        if same := next((s.name for s in cfg.sources.values() if s.path == path), None):
+            raise _Invalid(f"[{label}] has the same path as [sources.{same}]")
+        ignore = tuple(pattern(p, f"[{label}] ignore") for p in _strings(value.get("ignore", []), f"[{label}] ignore"))
+        cfg.sources[name] = Source(name, value["type"], path, ignore)
+
+    def projects():
+        sec = data.get("projects", {})
         if not isinstance(sec, dict):
-            raise _Invalid("aliases must be a section: [aliases]")
-        cfg.aliases = {n.lower(): [x.lower() for x in _strings(v, f"[aliases] {n}")] for n, v in sec.items()}
+            raise _Invalid("projects must be a section: [projects]")
+        for name in sec:
+            part(lambda name=name: project(name, sec))
+
+    def project(name: str, sec: dict):
+        label = f"projects.{name}"
+        _name(name, label)
+        value = _table(sec, name, {"paths", "wiki"}, label)
+        paths = _strings(value.get("paths", []), f"[{label}] paths")
+        if not paths:
+            raise _Invalid(f'[{label}] needs paths: the folders where its conversations and documents are, e.g. paths = ["~/projects/{name}"]')
+        cfg.projects[name] = Project(name, tuple(pattern(p, f"[{label}] paths") for p in paths), _flag(value, label, "wiki", False))
 
     def backup():
         sec = _table(data, "backup", {"enabled", "every", "repo", "password_file", "exclude"})
@@ -273,25 +362,19 @@ def load(data: dict | None = None) -> Config:
         cfg.backup = Backup(repo, Path(password).expanduser(), tuple(_strings(sec.get("exclude", []), "[backup] exclude")), every)
 
     def wiki():
-        sec = _table(data, "wiki", {"enabled", "update", "tidy", "max_usd", "projects", "code"})
-        if not _flag(sec, "wiki", "enabled", False):
+        sec = _table(data, "wiki", {"update", "tidy", "max_usd"})
+        projects = tuple(p.name for p in cfg.projects.values() if p.wiki)
+        if not projects:
             return
-        projects = _strings(sec.get("projects", []), "[wiki] projects")
-        if bad := [p for p in projects if not PROJECT.fullmatch(p) or p.startswith(".")]:
-            raise _Invalid(f"[wiki] projects: not a valid project name: {', '.join(bad)}")
-        code = _table(sec, "code", set(projects), "wiki.code") if "code" in sec else {}
-        if not all(isinstance(v, str) for v in code.values()):
-            raise _Invalid("[wiki.code] needs a folder for each project")
         max_usd = sec.get("max_usd", 5)
         if not isinstance(max_usd, (int, float)) or isinstance(max_usd, bool) or max_usd <= 0:
             raise _Invalid("[wiki] max_usd must be a number above 0")
-        cfg.wiki_settings = Wiki(tuple(projects), {n: Path(p).expanduser() for n, p in code.items()},
-                                 duration(sec.get("update", "7d")), duration(sec.get("tidy", "30d")), max_usd)
+        cfg.wiki_settings = Wiki(projects, duration(sec.get("update", "7d")), duration(sec.get("tidy", "30d")), max_usd)
 
     def semantic():
         cfg.semantic = _flag(_table(data, "semantic", {"enabled"}), "semantic", "enabled", False)
 
-    for fn in (other, machine, sources, aliases, backup, wiki, semantic):
+    for fn in (other, machine, sources, projects, backup, wiki, semantic):
         part(fn)
     cfg.errors = [f"settings: {e}" for e in errors]
     return cfg

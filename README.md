@@ -5,8 +5,9 @@ Permanent, local, plain-text memory of your conversations with coding agents.
 Agents forget, and some delete their own history after a few weeks. `bou` copies the originals, converts them to Markdown and
 makes them searchable, from the terminal and from the agents themselves over MCP.
 
-- **Sources:** Claude Code, Codex, Antigravity, GitHub Copilot (CLI and SDK) and OpenCode, on the host
-  and inside Docker containers (even stopped ones; not OpenCode).
+- **Sources:** the folders of Claude Code, Codex, Antigravity, GitHub Copilot (CLI and SDK) and OpenCode,
+  and folders of your own Markdown or text documents.
+- **Projects:** group conversations and documents from any source, to search them together and to write a wiki.
 - **Nothing leaves your machine:** no server and no external service.
 - **Any agent can use it:** through a standard MCP server or the command line.
 - **Plain files:** Markdown you can open with any editor. The index is disposable.
@@ -14,7 +15,6 @@ makes them searchable, from the terminal and from the agents themselves over MCP
 ## Requirements
 
 - Linux or macOS, Python 3.12+ and [uv](https://docs.astral.sh/uv/).
-- Docker, only to import from containers.
 - [restic](https://restic.net) 0.14+, only for the optional encrypted backup.
 - Claude Code, only for the optional wiki: `bou wiki` uses it to write the pages.
 - Linux, `bwrap` (bubblewrap) and the Antigravity app, only to convert its old `.pb` conversations.
@@ -23,12 +23,16 @@ makes them searchable, from the terminal and from the agents themselves over MCP
 
 ```bash
 uv tool install bou-memory                                  # or 'bou-memory[semantic]', see below
-bou run                                                     # first copy, into ~/.local/share/bou
+bou init                                                    # data in ~/.local/share/bou; settings with the agents found
+bou run                                                     # first copy
 ```
 
 The package is called `bou-memory`; the command it installs is `bou`. Upgrade with `uv tool upgrade bou-memory`.
 
-To keep the data somewhere else, for example on another disk, run `bou init /that/folder` before.
+`bou init` looks for the agents' folders where they usually are and writes them to the settings as sources; check
+them and add what it could not guess (see [Settings](#settings)). To keep the data somewhere else, for example on
+another disk, use `bou init /that/folder`. If the settings already exist, it leaves them alone and only shows the
+agents' folders that are missing from them.
 
 Then register `bou` in each agent that should search the memory, as a stdio MCP server with
 command `~/.local/bin/bou` and argument `mcp`. For example:
@@ -77,35 +81,36 @@ with 1.23, on Linux). `bou status` tells you if there are any that cannot be con
 
 | Command | What it does |
 |---|---|
-| `bou search -p my-app --since 2026-01-31` | no words: list the conversations active since that day |
+| `bou search -p my-app --since 2026-01-31` | no words: list what was active since that day |
 | `bou search duplicate detection -p my-app` | search (`"in quotes"` = exact phrase; also `-a`, `-s`, `--since`, `-n`, `--json`) |
-| `bou show 4059f0e5` | show a conversation (`--start`, `--lines`) |
-| `bou add "text" -t "title"` | save a note to `notes/inbox/` |
-| `bou status` | counts, last import and errors |
+| `bou show 4059f0e5` | show a conversation or a document (`--start`, `--lines`) |
+| `bou add "text" -t "title" -p my-app` | save a note to `notes/inbox/` (`-p`: the project it is about, optional) |
+| `bou status` | sources, counts, last import and errors |
+| `bou projects` | what each project holds, and the conversations in no project, with suggestions |
 | `bou run` | whatever is due: import, build, backup, vectors and wiki, as the settings say (for cron) |
 | `bou wiki update my-app` | update the wiki pages of a project (see below) |
 | `bou wiki tidy my-app` | split, merge and trim its pages, without adding anything |
 | `bou backup` | encrypted snapshot, pushed to git, now |
 | `bou embed` | compute the missing vectors of the search by meaning, now |
-| `bou build --all` | rebuild all of `text/` from `raw/` |
+| `bou build --all` | rebuild all of `text/` |
 
-The id is the last 8 characters of the agent's session id. `-p` matches any part of the
-folder where the session was opened.
+The id of a conversation is the last 8 characters of the agent's session id; the id of a document is the name of
+its source and its path in the folder, e.g. `notes/2026/plan`.
 
-`-s` (`--source`) keeps only what was copied from one of the agent's folders, the one shown in brackets in
-the results: `-s ~/.claude`, `-s ~/.claude-work` or, from a container, `-s docker-web:~/.claude`.
+`-p` (`--project`) and `-s` (`--source`) take the name of a project or a source in the settings, the one shown in
+brackets in the results. A name that does not exist is an error that lists the ones that do.
 
 Search matches words, not meaning, unless you turn on the search by meaning. It ignores accents
 and word endings; if nothing comes up, try a synonym or another language.
 
-Over MCP, agents get `search`, `show` and `remember` (save a note).
+Over MCP, agents get `search`, `show` and `remember` (save a note, optionally with its project).
 
 ## Data
 
 ```
 ~/.local/share/bou/
-  raw/       originals, read-only; nothing is ever deleted
-  text/      Markdown generated from raw/ (do not edit it: it gets regenerated)
+  raw/       copies of the agents' folders, read-only; nothing is ever deleted
+  text/      Markdown generated from raw/ and from the folder sources (do not edit it: it gets regenerated)
   notes/     your own notes, in a local git repository
   wiki/      optional: pages written by an agent that sum up conversations, in the same repository
   index.db   search index (safe to delete; `bou build` recreates it)
@@ -113,7 +118,10 @@ Over MCP, agents get `search`, `show` and `remember` (save a note).
   bou.log    what `bou run` did
 ```
 
-What gets into `text/`: your messages, the agent's replies, one line per tool call and
+Each agent's folder is copied to `raw/<agent>/<machine>/<the folder's path>/`. Folder sources are not copied:
+their documents are read where they are, so a document you delete or move also leaves the memory.
+
+What gets into `text/` from a conversation: your messages, the agent's replies, one line per tool call and
 the output of failed calls (up to 1,500 characters). Reasoning, other tool output, system
 notices and subagent transcripts stay in `raw/` only. Antigravity's browser recordings and
 screenshots are not copied at all. When a transcript was deleted before `bou` could copy it
@@ -122,8 +130,8 @@ but its prompts remain (in Claude Code's `history.jsonl`), they are kept and mar
 
 ## Settings
 
-Everything `bou` does is in `~/.config/bou/config.toml`. Without the file it copies, converts and searches by words.
-The features are off until you turn them on; the sources are on until you turn them off:
+Everything `bou` does is in `~/.config/bou/config.toml`, and nothing is implicit: `bou` reads only the sources
+listed there, and the features are off until you turn them on. `bou init` writes a first version.
 
 ```toml
 home = "~/.local/share/bou"           # the default
@@ -131,41 +139,58 @@ machine = "laptop"                    # the name of raw/<agent>/<machine>; by de
 
 [sources]
 every = "1h"                          # how often to import and convert; the default
-containers = true                     # also look inside Docker containers; the default
-skip = ["*/eval/*"]                   # sessions opened in these folders go to raw/, but are not searchable
 
-[sources.codex]                       # replaces an agent's default folders
-folders = ["~/.codex", "~/.codex-work"]   # also: claude-code, antigravity, copilot, opencode
+[sources.claude]                      # a name of your choice
+type = "claude-code"                  # claude-code, codex, antigravity, copilot, opencode or folder
+path = "~/.claude"
+
+[sources.claude-work]
+type = "claude-code"
+path = "~/.claude-work"
+ignore = ["~/projects/*/eval"]        # sessions opened there are copied, but not searchable
+
+[sources.apunts]
+type = "folder"                       # Markdown and text documents, read where they are
+path = "~/Documents/apunts"
+ignore = ["~/Documents/apunts/drafts"]
+
+[projects.my-app]                     # a name of your choice
+paths = ["~/projects/my-app", "~/projects/*/my-app", "/workspaces/my-app"]
+wiki = true                           # optional: see Wiki
 
 [backup]                              # see Backup
 enabled = true
 repo = "/mnt/other-disk/bou-backup"
 
-[wiki]                                # see Wiki
-enabled = true
-projects = ["my-app"]
-
 [semantic]                            # see Search by meaning
 enabled = true
-
-[aliases]                             # projects whose folder has, or had, another name
-my-app = ["old-name", "prototype"]
 ```
+
+**Sources** are where the memory comes from: one folder each, of an agent or of your documents. Two sources
+cannot share a folder. A folder source takes `.md`, `.markdown` and `.txt` files up to 1 MB, and leaves out
+hidden files and folders.
+
+**Projects** are optional: they group what belongs together, from any source, for `-p` and for the wiki. A
+conversation belongs to a project if it was opened in one of its `paths` or in a folder inside them, and a
+document if it is in one of them. `*` stands for one folder level, or part of a name; a path matches whole folder
+names, so `~/projects/shop` does not hold `~/projects/shopping`. A project can share paths with another, and what
+is in no project can still be searched. Notes belong to the project they were saved with (`bou add -p`) or, without
+one, to the project they mention by name. `bou projects` shows the folders of the conversations in no project,
+with settings you can paste.
+
+Conversations in containers are not read: mount the agent's folder of the container on the computer and add it as
+a source. Their paths are the ones inside the container, such as `/workspaces/my-app`: add those to the project.
 
 `machine` is only needed when the computer's name changes on its own, for example inside a container: each new
 name would copy everything again. By default it is the name set in the system's settings (`LocalHostName` on
 macOS, `/etc/hostname` on Linux), not the one the network gives it.
 
 Times are minutes, hours or days: `"30m"`, `"1h"`, `"7d"`, never less than ten minutes. A change applies
-the next time `bou` runs. `bou status` shows what is on, what is ready and when each part runs next.
+the next time `bou` runs; projects and source names, at once. `bou status` shows what is on, what is ready and
+when each part runs next.
 
 A mistake in the file never stops the import: it turns off what it affects, and `bou status` and every
 search say what is wrong. Only a data folder that cannot be found stops everything.
-
-`bou` only knows the folder where each session was opened, and `-p` matches any part of it.
-For the projects listed in `[aliases]`, `-p my-app` and the wiki match whole names instead:
-a folder called `my-app`, `old-name` or `prototype`, or the word `my-app` in the title. It
-applies when searching, so you can change it at any time without rebuilding anything.
 
 ## Search by meaning
 
@@ -198,18 +223,18 @@ Restart your agents after turning it on or off. Turned off, `vectors.db` can be 
 
 ## Wiki
 
-`wiki/` is an optional layer on top of the conversations: short pages per topic, with the date and
-the conversation behind each statement, for the projects you list:
+`wiki/` is an optional layer on top of the memory: short pages per topic, with the date and the conversation,
+note or document behind each statement, for the projects with `wiki = true`:
 
 ```toml
-[wiki]
-enabled = true
-projects = ["my-app"]
-update = "7d"                 # take in new conversations; the default
+[projects.my-app]
+paths = ["~/projects/my-app"]
+wiki = true
+
+[wiki]                        # optional
+update = "7d"                 # take in what is new; the default
 tidy = "30d"                  # split, merge and trim the pages; the default
 max_usd = 5                   # limit per run, in API prices; the default
-[wiki.code]
-my-app = "~/projects/my-app"  # optional: lets it check statements against the main branch
 ```
 
 `bou run` starts the pages of a new project and keeps them up to date. `bou wiki update my-app` and
@@ -219,8 +244,10 @@ my-app = "~/projects/my-app"  # optional: lets it check statements against the m
 pages, which uses your plan or API credit. The pages are plain Markdown, and every agent can
 search and read them. Everything else in `bou` works without it.
 
-Nothing runs if nothing is new. Each run takes up to 250 KB of sources, oldest first, and skips
-conversations active in the last 24 hours. The agent works on a copy, with no terminal, network
+It takes in the project's conversations, notes and documents. Nothing runs if nothing is new. Each run takes up to
+250 KB of sources, oldest first. `bou run` skips conversations and documents that changed in the last 24 hours, since
+they may still be going on; `bou wiki update` run by hand takes them too. A document is taken in again when its
+content changes; one you delete stays in the pages as it was. The agent works on a copy, with no terminal, network
 or MCP, and the result is one commit that you can review with `git show` or undo with `git
 revert`. Updates tend to add more than they remove, hence the tidy-up: a separate run that splits,
 merges and trims pages, and adds nothing. It does nothing if no page has changed since the last one.
@@ -232,7 +259,8 @@ merges and trims pages, and adds nothing. It does nothing if no page has changed
 
 - **`raw/` contains any credential that appeared in a conversation**, unencrypted. Keep the
   data folder private and never publish it.
-- In `text/`, credentials are replaced with `[SECRET:type]`. The filter knows common token
+- In `text/`, credentials are replaced with `[SECRET:type]`, also in the documents of folder sources (the originals
+  are not touched). The filter knows common token
   formats and assignments (`password=…`); it cannot spot a password written without context.
 - Every agent that has the MCP server can search all projects.
 - Without the backup below, there is a single copy of everything on your disk.
@@ -270,7 +298,7 @@ To restore on a new machine:
 ```bash
 git clone git@github.com:you/private-repo.git backup
 mkdir ~/bou && restic -r backup restore latest --target ~/bou    # asks for the password
-bou init ~/bou && bou build
+bou init ~/bou && bou build     # then copy your settings, or edit the ones bou init writes
 ```
 
 ## Forgetting a conversation
@@ -298,7 +326,7 @@ uv tool install --editable .                                # the bou command ru
 uv run pytest
 ```
 
-To publish a release: raise `version` in `pyproject.toml`, commit, then `git tag v0.1.0 && git push --tags`.
+To publish a release: raise `version` in `pyproject.toml`, commit, then `git tag v0.2.0 && git push --tags`.
 The `publish` workflow builds it, tests it, uploads it to PyPI once you approve it in the `pypi` environment,
 and creates the GitHub release with the commits since the previous tag.
 

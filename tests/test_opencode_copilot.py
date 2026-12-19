@@ -51,30 +51,33 @@ def test_copilot_automatic_name_is_not_a_title(tmp_path):
     assert copilot.parse(tmp_path / "s-1/events.jsonl").title == ""
 
 
-def test_skip(tmp_path):
+def test_ignore(tmp_path):
     cfg = Config(tmp_path)
     for name, cwd in (("real", "/p/shop"), ("auto", "/p/shop/eval/1")):
         copilot_session(cfg.raw / "copilot/pc/session-state" / name, cwd)
+    (cfg.raw / "copilot/pc/.source").write_text("~/.copilot\n")
     names = lambda: sorted(f.stem[-4:] for f in cfg.text.glob("copilot/*.md"))
     build.run(cfg)
     assert names() == ["auto", "real"]
-    cfg.skip = ["*/eval/*"]
+    cfg.sources = {"copilot": config.Source("copilot", "copilot", config.Path.home() / ".copilot", (config.pattern("/p/*/eval"),))}
     build.run(cfg)  # a change of settings applies without --all
     assert names() == ["real"]
-    cfg.skip = []
+    cfg.sources = {"copilot": config.Source("copilot", "copilot", config.Path.home() / ".copilot")}
     build.run(cfg)
     assert names() == ["auto", "real"]
 
 
-@pytest.mark.parametrize("text", ['[sources]\nskip = "x"', '[sources.nobody]\nfolders = ["x"]'])
-def test_skip_is_checked(tmp_path, monkeypatch, text):
+@pytest.mark.parametrize("text", ['[sources]\nskip = ["x"]', '[sources.x]\nfolders = ["~/.codex"]', '[sources.x]\ntype = "codex"',
+                                  '[sources.x]\ntype = "nobody"\npath = "~/x"', '[sources.wiki]\ntype = "codex"\npath = "~/x"',
+                                  '[sources.x]\ntype = "codex"\npath = "~/x"\nignore = ["relative"]'])
+def test_sources_are_checked(tmp_path, monkeypatch, text):
     (tmp_path / "raw").mkdir()
     (tmp_path / "bou").mkdir()
-    (tmp_path / "bou/config.toml").write_text(text + "\n")
+    (tmp_path / "bou/config.toml").write_text(f'{text}\n[sources.ok]\ntype = "folder"\npath = "~/notes"\n')
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("BOU_HOME", str(tmp_path))
     cfg = config.load()
-    assert cfg.skip == [] and len(cfg.errors) == 1 and "sources" in cfg.errors[0]
+    assert list(cfg.sources) == ["ok"] and len(cfg.errors) == 1 and "sources" in cfg.errors[0]  # the others still work
 
 
 SCHEMA = """
@@ -189,10 +192,9 @@ def test_opencode_wal_without_shm(oc):
 def test_run_imports_both(oc):
     copilot_session(oc / "cp/session-state/s-1")
     (oc / "cp/config.json").write_text("token")
-    empty = [oc / "absent"]
-    cfg = Config(oc, {a: empty for a in config.AGENTS} | {"copilot": [oc / "cp"], "opencode": [oc / "oc"]}, machine="pc")
-    results, errors = importer.run(cfg, containers=False)
-    assert errors == [] and results[f"copilot · {config.tilde(oc / 'cp')}"] == {"new": 2} and results[f"opencode · {config.tilde(oc / 'oc')}"] == {"new": 3}
+    cfg = Config(oc, {"cp": config.Source("cp", "copilot", oc / "cp"), "oc": config.Source("oc", "opencode", oc / "oc")}, machine="pc")
+    results, errors = importer.run(cfg)
+    assert errors == [] and results["cp"] == {"new": 2} and results["oc"] == {"new": 3}
     assert not list(cfg.raw.rglob("config.json"))
     (oc / "oc/opencode.db").write_text("not a database, whatever it says")
-    assert "opencode.db" in importer.run(cfg, containers=False)[1][0]
+    assert "opencode.db" in importer.run(cfg)[1][0]

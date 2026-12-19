@@ -7,7 +7,7 @@ from datetime import datetime
 import pytest
 
 from bou import index, wiki
-from bou.config import BouError, Config, Wiki
+from bou.config import BouError, Config, Project, Wiki
 
 FAKE = """#!/usr/bin/env python3
 import json, pathlib, sys
@@ -40,7 +40,7 @@ def cfg(tmp_path, monkeypatch):
         (home / d).mkdir(parents=True)
     (home / ".gitignore").write_text("/*\n!/notes/\n!/wiki/\n")
     subprocess.run(["git", "init", "-q", home], check=True)
-    return Config(home, wiki_settings=Wiki(("shop",)))
+    return Config(home, projects={"shop": Project("shop", ("/p/shop",), wiki=True)}, wiki_settings=Wiki(("shop",)))
 
 
 def fake(tmp_path, body=GOOD, subtype="success"):
@@ -118,3 +118,26 @@ def test_batch_has_a_limit(cfg, monkeypatch):
     s = lambda n: wiki.Source("x", cfg.home, {}, "a" * n)
     assert len(wiki._batch([s(50), s(1)])) == 1  # a long one still goes through, alone
     assert len(wiki._batch([s(5), s(5), s(5)])) == 2
+
+
+def test_documents_and_manual_runs(cfg):
+    doc = cfg.text / "folder/docs/plan.md"
+    doc.parent.mkdir(parents=True)
+    write = lambda body, when: doc.write_text(
+        f'---\nagent: folder\nref: "docs/plan"\ndate: {when}\nupdated: {when}\nproject: "/p/shop/docs/plan.md"\n---\n\n{body}\n')
+    write("old plan", "2026-01-01T10:00:00")
+    index.update(cfg)
+    assert [s.ref for s in wiki.pending(cfg, "shop")] == ["docs/plan"]
+    state = cfg.load_state()
+    state["wiki"] = {"shop": {"seen": {"docs/plan": wiki.pending(cfg, "shop")[0].mark}}}
+    cfg.save_state(state)
+    assert wiki.pending(cfg, "shop") == []  # by content: processed
+    write("new plan", datetime.now().isoformat(timespec="seconds"))
+    index.update(cfg)
+    assert wiki.pending(cfg, "shop") == []  # edited just now: it may still be going on
+    assert [s.ref for s in wiki.pending(cfg, "shop", quiet=False)] == ["docs/plan"]  # unless run by hand
+
+
+def test_only_projects_with_a_wiki(cfg):
+    with pytest.raises(BouError, match="wiki = true"):
+        wiki.update(cfg, "web", lambda _: nullcontext())

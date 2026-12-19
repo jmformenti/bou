@@ -5,12 +5,13 @@ import os
 import subprocess
 import sys
 import time
+from collections import Counter
 from contextlib import closing, contextmanager
 from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from . import backup, build, config, health, importer, index, notes, run, semantic, wiki
+from . import backup, build, config, health, index, notes, projects, run, semantic, wiki
 from .config import BouError, show
 
 GITIGNORE = "/*\n!/.gitignore\n!/notes/\n!/wiki/\n"
@@ -48,18 +49,36 @@ def prepare(home: Path) -> None:
         (home / ".gitignore").write_text(GITIGNORE)
 
 
+def detect() -> list[tuple[str, str, Path]]:
+    """The agents' folders on this computer, where they usually are: (name, type, path)."""
+    return [(Path(d).name.lstrip("."), agent.name, Path.home() / d)
+            for agent in config.AGENTS.values() for d in agent.dirs if (Path.home() / d).is_dir()]
+
+
+def _sources_toml(found: list[tuple[str, str, Path]]) -> str:
+    return "".join(f'\n[sources.{name}]\ntype = "{kind}"\npath = "{config.tilde(path)}"\n' for name, kind, path in found)
+
+
 def cmd_init(args) -> int:
-    home = Path(args.home).expanduser().resolve()
-    if not home.is_dir():
+    home = Path(args.home).expanduser().resolve() if args.home else config.default_home()
+    if args.home and not home.is_dir():
         raise BouError(f"{home} does not exist. Create it first.")
+    home.mkdir(parents=True, exist_ok=True)
     prepare(home)
-    cfg = config.config_file()
-    if cfg.exists():
-        print(f"{cfg} already exists; left untouched.")
-    else:
-        cfg.parent.mkdir(parents=True, exist_ok=True)
-        cfg.write_text(f'home = "{home}"\n')
     print(f"Memory at {home}")
+    file, found = config.config_file(), detect()
+    if file.exists():
+        declared = {Path(v["path"]).expanduser() for v in config.read().get("sources", {}).values()
+                    if isinstance(v, dict) and isinstance(v.get("path"), str)}
+        missing = [f for f in found if f[2] not in declared]
+        print(f"{file} already exists; left untouched.")
+        if missing:
+            print("Agent folders found that are not in it; add the ones you want:\n" + _sources_toml(missing))
+        return 0
+    text = (f'home = "{home}"\n' if home != config.default_home() else "") + _sources_toml(found).lstrip("\n")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text)
+    print(f"Wrote {file}:\n\n{text}" if found else f"Wrote {file}. No agent folders found: add your sources to it.")
     return 0
 
 
@@ -73,7 +92,7 @@ def _report(lines: list[str], errors: list[str]) -> int:
 def cmd_import(args) -> int:
     cfg = config.load()
     with lock(cfg):
-        return _report(*run.import_all(cfg, not args.no_containers))
+        return _report(*run.import_all(cfg))
 
 
 def cmd_build(args) -> int:
@@ -142,24 +161,23 @@ def cmd_add(args) -> int:
     text = sys.stdin.read() if args.text == ["-"] else " ".join(args.text)
     if not text.strip():
         raise BouError("The note is empty.")
-    print(notes.add(cfg, text, args.title))
+    print(notes.add(cfg, text, args.title, project=args.project))
     return 0
 
 
 def cmd_wiki(args) -> int:
     cfg = config.load()
     if not (settings := cfg.wiki_settings):
-        raise BouError('The wiki is off. Turn it on in the settings: [wiki] enabled = true and projects = ["my-app"]')
+        raise BouError("No project has a wiki. Turn it on for one in the settings: wiki = true in [projects.<name>]")
     if args.project and args.project not in settings.projects:
-        raise BouError(f'{args.project} is not in the settings. Add it: [wiki] projects = [..., "{args.project}"]')
+        cfg.project(args.project)
+        raise BouError(f"{args.project} has no wiki. Turn it on in the settings: wiki = true in [projects.{args.project}]")
     names = [args.project] if args.project else list(settings.projects)
-    if not names:
-        raise BouError('The wiki has no projects. Add them to the settings: [wiki] projects = ["my-app"]')
     failed = 0
     print(f"--- {datetime.now():%Y-%m-%d %H:%M:%S} wiki {args.action}", flush=True)
     for name in names:
         try:
-            print(wiki.update(cfg, name, partial(lock, wait=1800), args.action == "tidy"))
+            print(wiki.update(cfg, name, partial(lock, wait=1800), args.action == "tidy", quiet=False))
         except BouError as e:  # one project must not stop the rest
             print(f"ERROR: {name}: {e}", file=sys.stderr)
             failed = 1
@@ -178,9 +196,17 @@ def cmd_status(args) -> int:
     state = cfg.load_state()
     tasks = {t.name: t for t in run.tasks(cfg)}
     print(f"Data: {cfg.home}")
-    print(f"Sources: {_when(tasks['sources'], cfg)}; containers {'on' if cfg.containers else 'off'}")
-    for d in sorted(p for p in cfg.text.iterdir() if p.is_dir()):
-        print(f"  {d.name}: {sum(1 for _ in d.glob('*.md'))} conversations")
+    print(f"Sources: {_when(tasks['sources'], cfg)}" if cfg.sources else f"Sources: none: {config.NO_SOURCES}")
+    counts = Counter()
+    if cfg.db.exists():
+        with closing(index.connect(cfg)) as db:
+            counts = Counter({r[0]: r[1] for r in db.execute("SELECT source, count(*) FROM docs WHERE source != '' GROUP BY source")})
+    for src in cfg.sources.values():
+        what = "documents" if src.type == config.FOLDER else "conversations"
+        missing = "" if src.path.is_dir() else " · NOT FOUND"
+        print(f"  {src.name} ({src.type}, {src.where}): {counts[src.where]} {what}{missing}")
+    if others := sorted(set(counts) - {s.where for s in cfg.sources.values()}):
+        print(f"  not in the settings: {', '.join(f'{o} ({counts[o]})' for o in others)}")
     print(f"  notes: {sum(1 for _ in cfg.notes.rglob('*.md'))}")
     for agent, n in build.unreadable(cfg.raw).items():
         print(f"  WARNING: {agent}: {n} conversations copied but not searchable: unknown format")
@@ -206,7 +232,8 @@ def cmd_status(args) -> int:
             for name in cfg.wiki_settings.projects:
                 last = state.get("wiki", {}).get(name, {})
                 done = f"updated {last['at']} (commit {last['commit']})" if last else "no pages yet"
-                details.append(f"{name}: {done}, {len(wiki.pending(cfg, name))} sources pending")
+                waiting = len(wiki.pending(cfg, name)) if cfg.db.exists() else 0
+                details.append(f"{name}: {done}, {waiting} sources pending")
         if unlisted := sorted(set(wiki.with_pages(cfg)) - set(cfg.wiki_settings.projects)):
             details.append(f"WARNING: pages of projects not in the settings, no longer updated: {', '.join(unlisted)}")
         feature("Wiki", "wiki update", True, details)
@@ -244,6 +271,11 @@ def cmd_skill(args) -> int:
     return 0
 
 
+def cmd_projects(args) -> int:
+    print(projects.report(config.load()))
+    return 0
+
+
 def cmd_mcp(args) -> int:
     from . import mcp_server  # the SDK is slow to load
 
@@ -264,13 +296,12 @@ def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="bou", description="Memory of conversations with coding agents")
     ap.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
-    p = sub.add_parser("init", help="prepare the data folder")
-    p.add_argument("home")
+    p = sub.add_parser("init", help="prepare the data folder and write the settings with the agents' folders found")
+    p.add_argument("home", nargs="?", default="", help=f"the data folder (default: {config.default_home()})")
     p.set_defaults(fn=cmd_init)
-    p = sub.add_parser("import", help="copy the originals to raw/")
-    p.add_argument("--no-containers", action="store_true", help="do not look inside containers")
+    p = sub.add_parser("import", help="copy the agents' folders to raw/")
     p.set_defaults(fn=cmd_import)
-    p = sub.add_parser("build", help="convert raw/ to Markdown")
+    p = sub.add_parser("build", help="convert raw/ and the folder sources to Markdown")
     p.add_argument("--all", action="store_true", help="rebuild everything from scratch")
     p.set_defaults(fn=cmd_build)
     p = sub.add_parser("embed", help="compute the missing vectors of the search by meaning now")
@@ -279,16 +310,16 @@ def parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_run)
     p = sub.add_parser("backup", help="encrypted snapshot of raw/, notes/ and wiki/, pushed to git, now")
     p.set_defaults(fn=cmd_backup)
-    p = sub.add_parser("search", help="search conversations, notes and wiki")
+    p = sub.add_parser("search", help="search conversations, documents, notes and wiki")
     p.add_argument("query", nargs="*", help="words; none: list the conversations that pass the filters, latest first")
-    p.add_argument("-p", "--project", default="", help="text contained in the project path, or a name from [aliases]")
-    p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, copilot, opencode, notes or wiki")
-    p.add_argument("-s", "--source", default="", help="the agent's folder it was copied from, e.g. ~/.claude")
+    p.add_argument("-p", "--project", default="", help="the name of a project in the settings")
+    p.add_argument("-a", "--agent", default="", help="claude-code, codex, antigravity, copilot, opencode, folder, notes or wiki")
+    p.add_argument("-s", "--source", default="", help="the name of a source in the settings")
     p.add_argument("--since", default="", help="active on or after YYYY-MM-DD")
     p.add_argument("-n", "--limit", type=int, default=10)
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_search)
-    p = sub.add_parser("show", help="show a conversation or note")
+    p = sub.add_parser("show", help="show a conversation, document or note")
     p.add_argument("id")
     p.add_argument("--start", type=int, default=1, help="first line")
     p.add_argument("--lines", type=int, default=0, help="how many lines (0: all)")
@@ -296,13 +327,15 @@ def parser() -> argparse.ArgumentParser:
     p = sub.add_parser("add", help="save a note to notes/inbox/ (- reads stdin)")
     p.add_argument("text", nargs="+")
     p.add_argument("-t", "--title", default="")
+    p.add_argument("-p", "--project", default="", help="the project it is about: the name of a project in the settings")
     p.set_defaults(fn=cmd_add)
     p = sub.add_parser("wiki", help="update or tidy the wiki pages, with a headless Claude Code (uses your plan)")
     p.add_argument("action", choices=("update", "tidy"),
                    help="update: take in new conversations; tidy: split, merge and trim the pages, adding nothing")
-    p.add_argument("project", nargs="?", default="", help="one of the projects in the settings (default: all of them)")
+    p.add_argument("project", nargs="?", default="", help="a project with wiki = true (default: all of them)")
     p.set_defaults(fn=cmd_wiki)
     sub.add_parser("status", help="memory status").set_defaults(fn=cmd_status)
+    sub.add_parser("projects", help="what each project holds, and the conversations in no project").set_defaults(fn=cmd_projects)
     sub.add_parser("mcp", help="MCP server over stdio").set_defaults(fn=cmd_mcp)
     p = sub.add_parser("skill", help="link the skill for agents without MCP into their skills folder")
     p.add_argument("dir", nargs="?", default="", help="the agent's skills folder, e.g. ~/.claude/skills (none: print where the skill is)")

@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from bou import cli, index, semantic
-from bou.config import BouError, Config
+from bou.config import BouError, Config, Source
 
 TOPICS = (("favourites", "star"), ("certificate", "padlock"), ("weather", "rain"))
 
@@ -37,7 +37,8 @@ def short_tmp(monkeypatch):
 def cfg(tmp_path, monkeypatch, short_tmp):
     for d in ("raw", "text", "notes/inbox"):
         (tmp_path / d).mkdir(parents=True)
-    c = Config(tmp_path, semantic=True)
+    (tmp_path / "docs").mkdir()
+    c = Config(tmp_path, sources={"docs": Source("docs", "folder", tmp_path / "docs")}, semantic=True)
     c.save_state({"import_ok_at": datetime.now().isoformat()})
     note(c, "fav", "We added favourites to the gallery")
     note(c, "cert", "Renew the certificate of the home server")

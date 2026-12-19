@@ -10,14 +10,17 @@ from .conversation import first_line, slugify, yaml_str
 from .secrets import redact
 
 
-def add(cfg: Config, text: str, title: str = "", source: str = "user") -> Path:
+def add(cfg: Config, text: str, title: str = "", source: str = "user", project: str = "") -> Path:
     """Save a note to notes/inbox/ and make it searchable right away."""
+    if project:
+        cfg.project(project)  # an unknown name is an error: nothing is saved
     text = redact(text.strip())
     title = redact(title.strip()) or first_line(text).lstrip("# ")
     now = datetime.now()
     inbox = cfg.notes / "inbox"
     inbox.mkdir(parents=True, exist_ok=True)
-    head = f"---\ntitle: {yaml_str(title)}\ndate: {now:%Y-%m-%dT%H:%M:%S}\nsource: {yaml_str(source)}\n---\n\n"
+    head = f"---\ntitle: {yaml_str(title)}\ndate: {now:%Y-%m-%dT%H:%M:%S}\nsource: {yaml_str(source)}\n"
+    head += (f"project: {yaml_str(project)}\n" if project else "") + "---\n\n"
     base, n = f"{now:%Y-%m-%d}-{slugify(title)}", 1
     while True:
         path = inbox / (f"{base}.md" if n == 1 else f"{base}-{n}.md")

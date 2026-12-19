@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from .. import copies
 from ..conversation import Conversation, one_line, parse_time, tool_error, tool_line
 from . import read_jsonl
 
@@ -41,7 +42,7 @@ def pending(raw: Path) -> list[Path]:
         out = _export_path(pb)
         return not out.exists() or out.stat().st_mtime_ns != pb.stat().st_mtime_ns
 
-    return sorted(pb for pb in (raw / AGENT).glob("*/conversations/*.pb") if stale(pb))
+    return sorted(pb for root in copies.roots(raw, AGENT) for pb in root.glob("conversations/*.pb") if stale(pb))
 
 
 def _run_sandboxed(pbs: list[Path], tmp: Path) -> dict[str, str]:

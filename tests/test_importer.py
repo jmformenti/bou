@@ -1,12 +1,10 @@
-import io
 import os
 import stat
-import tarfile
 from pathlib import Path
 
 import pytest
 
-from bou import config, importer
+from bou import config, copies, importer
 
 
 @pytest.fixture
@@ -84,35 +82,7 @@ def test_single_file_path(raw, src):
 def test_skipped_suffixes(raw, src):
     write(src / "projects/p/a.png", "x", 100)
     c, _ = importer.import_folder(raw, src, raw / "a/o", ("projects",), (".png",))
-    c += importer.import_tar(raw, make_tar({"projects/b.png": b"x"}), raw / "a/d", (".png",))
     assert not c
-
-
-def make_tar(files):
-    b = io.BytesIO()
-    with tarfile.open(fileobj=b, mode="w") as t:
-        for name, data in files.items():
-            m = tarfile.TarInfo(name); m.size = len(data); m.mtime = 100
-            t.addfile(m, io.BytesIO(data))
-    b.seek(0)
-    return b
-
-
-def test_container_tar(raw):
-    files = {"projects/p/s.jsonl": b"1\n", "../evil": b"x"}
-    assert dict(importer.import_tar(raw, make_tar(files), raw / "a/docker-x")) == {"new": 1}
-    assert dict(importer.import_tar(raw, make_tar(files), raw / "a/docker-x")) == {"unchanged": 1}
-    assert (raw / "a/docker-x/projects/p/s.jsonl").read_bytes() == b"1\n"
-    assert not (raw / "a/evil").exists()
-
-
-def test_container_homes():
-    diff = "C /home\nA /home/vscode/.claude\nA /home/vscode/.claude/projects\nA /opt/.codex\n"
-    info = {"Mounts": [
-        {"Type": "volume", "Destination": "/home/node/.codex"},
-        {"Type": "bind", "Source": "/home/me/.claude", "Destination": "/root/.claude"},
-    ]}
-    assert importer.container_homes(info, diff, Path("/home/me")) == ["/home/node", "/home/vscode"]
 
 
 def test_unmounted_home_is_an_error(tmp_path, monkeypatch):
@@ -121,21 +91,38 @@ def test_unmounted_home_is_an_error(tmp_path, monkeypatch):
         config.load()
 
 
-def test_each_folder_keeps_its_place(tmp_path):
-    a, b, c, b2 = (tmp_path / d for d in (".claude", ".claude-work", ".new", "x/.claude-work"))
-    for d in (a, b, c, b2):
+def test_each_folder_has_its_place(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    a, b, c = (tmp_path / d for d in ("home/.claude", "home/.claude-work", "elsewhere/.claude"))
+    for d in (a, b, c):
         (d / "projects/p").mkdir(parents=True)
         (d / "projects/p/s.jsonl").write_text(str(d))
-    absent = {x: [tmp_path / "absent"] for x in config.AGENTS}
 
     def places(*folders):
-        cfg = config.Config(tmp_path, absent | {"claude-code": list(folders)}, machine="pc")
-        assert importer.run(cfg, containers=False)[1] == []
-        return {d.name: importer.source(d) for d in (cfg.raw / "claude-code").iterdir()}
+        sources = {f"s{i}": config.Source(f"s{i}", "claude-code", f) for i, f in enumerate(folders)}
+        cfg = config.Config(tmp_path, sources, machine="pc")
+        assert importer.run(cfg)[1] == []
+        return {str(r.relative_to(cfg.raw)): copies.source(r) for r in copies.roots(cfg.raw, "claude-code")}
 
-    (tmp_path / "raw/claude-code/pc").mkdir(parents=True)  # copied before sources were noted
     first = places(a, b)
-    assert first == {"pc": config.tilde(a), "pc+claude-work": config.tilde(b)}
-    assert places(b, a) == first
-    assert places(c, b2, a, b) == first | {"pc+new": config.tilde(c), "pc+claude-work-2": config.tilde(b2)}
-    assert not (tmp_path / "raw/.versions").exists()
+    assert first == {"claude-code/pc" + str(a): "~/.claude", "claude-code/pc" + str(b): "~/.claude-work"}
+    assert places(b, a) == first  # the order does not matter
+    assert places(a, b, c)["claude-code/pc" + str(c)] == str(c)  # same name, another place: no clash
+
+
+def test_copies_made_before_keep_their_place(tmp_path):
+    raw = tmp_path / "raw"
+    for name, noted in (("pc", "~/.claude"), ("pc+claude-work", "~/.claude-work"), ("docker-x", None)):
+        (raw / "claude-code" / name / "projects").mkdir(parents=True)
+        if noted:
+            (raw / "claude-code" / name / ".source").write_text(noted + "\n")
+    assert [copies.source(r) for r in copies.roots(raw, "claude-code")] == ["docker-x", "~/.claude", "~/.claude-work"]
+    assert copies.target(raw, "claude-code", "pc", Path.home() / ".claude-work") == raw / "claude-code/pc+claude-work"
+    with pytest.raises(OSError, match="inside the copy of ~/.claude"):
+        copies.target(raw, "claude-code", "pc", Path("/new/.claude"))  # would land in raw/claude-code/pc/
+
+
+def test_missing_folder_is_a_warning(tmp_path):
+    cfg = config.Config(tmp_path, {"x": config.Source("x", "codex", tmp_path / "absent")}, machine="pc")
+    (tmp_path / "raw").mkdir()
+    assert importer.run(cfg)[1] == [] and "not found" in cfg.load_state()["warnings"][0]

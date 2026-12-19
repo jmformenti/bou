@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from . import backup, build, importer, index, notes, semantic, wiki
-from .config import TICK, BouError, Config
+from .config import NO_SOURCES, TICK, BouError, Config
 
 RETRY = timedelta(hours=1)  # at most, after a failure
 
@@ -27,8 +27,8 @@ def now() -> datetime:
     return datetime.now()
 
 
-def import_all(cfg: Config, containers: bool) -> tuple[list[str], list[str]]:
-    results, errors = importer.run(cfg, containers and cfg.containers)
+def import_all(cfg: Config) -> tuple[list[str], list[str]]:
+    results, errors = importer.run(cfg)
     return [f"{name}: " + ", ".join(f"{n} {k}" for k, n in sorted(c.items())) for name, c in sorted(results.items())], errors
 
 
@@ -38,7 +38,7 @@ def build_all(cfg: Config, rebuild: bool = False) -> tuple[list[str], list[str]]
 
 
 def _sources(cfg: Config) -> list[str]:
-    lines, errors = import_all(cfg, True)
+    lines, errors = import_all(cfg)
     more, errors2 = build_all(cfg)
     notes.commit(cfg)
     if errors or errors2:
@@ -66,7 +66,7 @@ def _wiki(cfg: Config, tidy: bool) -> list[str]:
 
 
 def tasks(cfg: Config) -> list[Task]:
-    out = [Task("sources", cfg.every, lambda: _sources(cfg))]
+    out = [Task("sources", cfg.every, lambda: _sources(cfg), "" if cfg.sources else NO_SOURCES)]
     if cfg.backup:
         out.append(Task("backup", cfg.backup.every, lambda: [backup.run(cfg)], backup.ready(cfg)))
     if cfg.semantic:
